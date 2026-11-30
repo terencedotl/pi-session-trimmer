@@ -60,7 +60,7 @@ pi -e ./src/index.ts
 
 ## 验证
 
-`npm run check` 通过类型检查及 54 项单元和 Pi SDK 集成测试。
+`npm run check` 通过类型检查及 56 项单元和 Pi SDK 集成测试。
 
 ### 最新真实模型对比
 

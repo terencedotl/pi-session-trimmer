@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, type AssistantMessage, type ImageContent, type UserMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { findImage, imageId, indexSourceImages, projectImages, RECALL_TOOL, supportsProjection } from "../src/image-context.ts";
 
@@ -98,6 +99,31 @@ test("duplicate fresh blocks are transmitted once", () => {
   assert.equal(projected.omittedImages, 1);
   assert.equal(countImages(projected.messages), 1);
 });
+
+for (const duplicateCount of [0, 10]) {
+  test(`60 image blocks with ${duplicateCount} duplicates preserve original session data`, () => {
+    const distinct = Array.from({ length: 60 - duplicateCount }, (_, index) => ({
+      ...image, data: Buffer.alloc(1024, index).toString("base64"),
+    }));
+    const duplicates = distinct.slice(0, duplicateCount).map(block => ({ ...block }));
+    const manager = SessionManager.inMemory(process.cwd());
+    manager.appendMessage(user([...distinct, ...duplicates]));
+    const originalBranch = structuredClone(manager.getBranch());
+    const messages = manager.buildSessionProjection().messages;
+    const originalMessages = structuredClone(messages);
+
+    const projected = projectImages(messages, () => true, indexSourceImages(messages));
+    const message = projected.messages[0];
+    assert(message.role === "user" && Array.isArray(message.content));
+    assert.deepEqual(message.content.filter(block => block.type === "image"), distinct);
+    assert.equal(message.content.length, 60);
+    assert.equal(projected.omittedImages, duplicateCount);
+    assert.equal(projected.omittedBase64Bytes, duplicates.reduce((sum, block) => sum + block.data.length, 0));
+    assert.deepEqual(messages, originalMessages);
+    assert.deepEqual(manager.getBranch(), originalBranch);
+    assert.deepEqual(manager.buildSessionProjection().messages, originalMessages);
+  });
+}
 
 test("stateless Messages APIs are supported but native incremental threads are bypassed", () => {
   const gateway = { api: "anthropic-messages", baseUrl: "https://example.test/v1" };

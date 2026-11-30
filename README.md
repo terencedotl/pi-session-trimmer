@@ -60,7 +60,7 @@ Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, imag
 
 ## Validation
 
-`npm run check` passes type checking and 54 unit and Pi SDK integration tests.
+`npm run check` passes type checking and 56 unit and Pi SDK integration tests.
 
 ### Latest real-model comparison
 
