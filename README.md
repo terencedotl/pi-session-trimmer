@@ -25,7 +25,8 @@ Requires Pi with `context_with_system` (tested with 1.6.0). Supports vision-capa
 
 ## What it does
 
-- **Preserve evidence:** keep distinct active-task images; deduplicate exact copies and replace eligible completed-task images with SHA-256 references. `recall_context_image` can restore the original from the current session branch.
+- **Preserve evidence:** keep distinct active-task images by default; deduplicate exact copies and replace eligible completed-task images with SHA-256 references. `recall_context_image` can restore the original from the current session branch.
+- **Optional preview retention:** explicitly select tools that produce replaceable intermediate previews. After a successful model response and a newer image batch from the same tool, earlier previews become eligible references. User attachments, the latest batch, independent tools, and explicit recalls remain visible during the task.
 - **Protect cache:** compare ordered content-block prefixes and estimated cache-rebuild costs with future read savings. Trim economical historical suffixes rather than rewriting every image at once, including when projected pricing tiers differ. Inspired by [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/097fad0105181dd93003eb4948a0d649a550bfe2/src/sol-pi/extensions/online-context-compact/economics.ts).
 - **Bound traffic:** enforce per-request and cumulative deferred-Base64 budgets; context-window pressure overrides deferral.
 - **Coordinate compaction:** defer automatic threshold compaction when the trimmed context safely fits, without intercepting manual compaction or overflow recovery.
@@ -44,11 +45,14 @@ Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent
   "cacheHorizonRequests": 4,
   "maxDeferredBase64Bytes": 1048576,
   "maxCumulativeDeferredBase64Bytes": 4194304,
-  "compactionGuard": true
+  "compactionGuard": true,
+  "replaceableImageTools": []
 }
 ```
 
 `cacheAware: false` or a zero byte budget gives bandwidth-first trimming. The assumed horizon is not a forecast. The cumulative budget resets after eligible history is fully trimmed or the cache/session context changes; the statistics remain cumulative. SDK hosts may override `configPath`.
+
+Set `replaceableImageTools` to the exact names of tools whose successive visual outputs are replaceable previews, for example `["preview"]` if your host has a tool with that name. Leave the list empty for the original active-image retention behavior. Do not select tools that read independent documents, pages, or images needed simultaneously for comparison. Neither timestamps nor matching tool names prove semantic redundancy; reviewing an earlier preview may require a recall. Pending, failed, and parallel tool batches are protected, and existing cache and bandwidth decisions still apply.
 
 | Command | Effect |
 |---|---|
@@ -60,7 +64,11 @@ Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, imag
 
 ## Validation
 
-`npm run check` passes type checking and 56 unit and Pi SDK integration tests.
+`npm run check` passes type checking and 60 unit and Pi SDK integration tests.
+
+### Configured intermediate previews (local SDK)
+
+Five reference images and 55 successive distinct PNG previews, with one explicit recall in both trials: the original active-image policy sent 1,880 image blocks (31,192,960 Base64 bytes); the configured preview policy sent 342 blocks (5,674,464 bytes), **81.8% less**, across 57 requests each. All originals remained byte-identical in disk-backed session history. This fixture uses a deterministic mock model and measures actual serialized local HTTP requests, not visual accuracy or billing.
 
 ### Latest real-model comparison
 

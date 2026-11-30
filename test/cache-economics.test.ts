@@ -154,3 +154,19 @@ test("projected input pricing tiers can justify trimming before a new request cr
   assert.equal(choice.projection.omittedImages, 1);
   assert.equal(choice.decision?.reason, "economic");
 });
+
+test("configured intermediate preview retirement respects warm-cache deferral and forced trimming", () => {
+  const tool = (id: string, content: ToolResultMessage["content"], timestamp: number): ToolResultMessage => ({ role: "toolResult", toolCallId: id, toolName: "preview", content, timestamp, isError: false });
+  const toolUse = (timestamp: number): AgentMessage => ({ ...fauxAssistantMessage("Next."), stopReason: "toolUse", timestamp });
+  const first = [user("Inspect", 1), toolUse(2), tool("old", [small], 3), toolUse(4), user(longEvidence, 5)];
+  const raw = [...first, toolUse(6), tool("latest", [large], 7)];
+  const policy = { ...defaultCachePolicy, replaceableImageTools: ["preview"] };
+  const full = projectImages(raw, () => true, imageId, undefined, policy.replaceableImageTools);
+  assert.deepEqual(visibleImages(full.messages), [large]);
+  const deferred = chooseProjection(raw, full, imageId, warm(first), model, policy, false, 101);
+  assert.equal(deferred.decision?.reason, "deferred");
+  assert.deepEqual(visibleImages(deferred.projection.messages), [small, large]);
+  const forced = chooseProjection(raw, full, imageId, warm(first), model, policy, true, 101);
+  assert.deepEqual(visibleImages(forced.projection.messages), [large]);
+  assert.equal(forced.decision?.reason, "window pressure");
+});

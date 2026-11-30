@@ -32,7 +32,7 @@ const tailImage: ImageContent = (() => {
 const tailImageCount = (body: string) => body.split(tailImage.data).length - 1;
 
 async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = false, options: {
-  warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number;
+  warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number; previews?: ImageContent[];
 } = {}) {
   const bodies: string[] = [];
   let previousPrefix: { key: string; tokens: number }[] = [];
@@ -57,15 +57,17 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     bodies.push(Buffer.concat(chunks).toString("utf8"));
-    const shouldRecall = recall && bodies.length === 2;
+    const previewTool = options.previews && bodies.length <= options.previews.length;
+    const shouldRecall = recall && bodies.length === (options.previews ? options.previews.length + 1 : 2);
     const longTool = options.warm && (bodies.length === 1 || bodies.length === options.warmAgainAt);
     const tailTool = options.tailImage && bodies.length === 2;
-    const delta = longTool ? { role: "assistant", tool_calls: [{ index: 0, id: bodies.length === 1 ? "long-result" : `long-result-${bodies.length}`, type: "function", function: { name: "long_result", arguments: "{}" } }] } :
+    const delta = previewTool ? { role: "assistant", tool_calls: [{ index: 0, id: `preview-${bodies.length}`, type: "function", function: { name: "preview", arguments: "{}" } }] } :
+      longTool ? { role: "assistant", tool_calls: [{ index: 0, id: bodies.length === 1 ? "long-result" : `long-result-${bodies.length}`, type: "function", function: { name: "long_result", arguments: "{}" } }] } :
       tailTool ? { role: "assistant", tool_calls: [{ index: 0, id: "tail-result", type: "function", function: { name: "tail_result", arguments: "{}" } }] } :
-      shouldRecall ? { role: "assistant", tool_calls: [{ index: 0, id: "stats-recall", type: "function", function: { name: RECALL_TOOL, arguments: JSON.stringify({ id: imageId(image) }) } }] } : { role: "assistant", content: "Done." };
+      shouldRecall ? { role: "assistant", tool_calls: [{ index: 0, id: "stats-recall", type: "function", function: { name: RECALL_TOOL, arguments: JSON.stringify({ id: imageId(options.previews?.[0] ?? image) }) } }] } : { role: "assistant", content: "Done." };
     const frame = (choices: object[], usage?: object) => `data: ${JSON.stringify({ id: `stats-${bodies.length}`, object: "chat.completion.chunk", created: 1, model: "fixture", choices, usage })}\n\n`;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(frame([{ index: 0, delta, finish_reason: null }]) + frame([{ index: 0, delta: {}, finish_reason: shouldRecall || longTool || tailTool ? "tool_calls" : "stop" }]) + frame([], options.warm ? simulateCache(bodies.at(-1)!) : { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }) + "data: [DONE]\n\n");
+    res.end(frame([{ index: 0, delta, finish_reason: null }]) + frame([{ index: 0, delta: {}, finish_reason: shouldRecall || longTool || tailTool || previewTool ? "tool_calls" : "stop" }]) + frame([], options.warm ? simulateCache(bodies.at(-1)!) : { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }) + "data: [DONE]\n\n");
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -82,6 +84,10 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
   const settings = SettingsManager.inMemory({ compaction: options.reserveTokens === undefined ? { enabled: false } : { enabled: true, reserveTokens: options.reserveTokens, keepRecentTokens: 100 }, retry: { enabled: false }, cacheWarming: "off" });
   const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
     extensionFactories: [pi => pi.registerProvider(model.provider, { baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture", models: [model] }),
+      ...(options.previews ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => {
+        let next = 0;
+        pi.registerTool({ name: "preview", label: "Preview", description: "Return the next preview image.", parameters: Type.Object({}), async execute() { const preview = options.previews?.[next++]; assert(preview); return { content: [preview], details: {} }; } });
+      }] : []),
       ...(options.warm ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({ name: "long_result", label: "Long result", description: "Return a text result.", parameters: Type.Object({}), async execute() { return { content: [{ type: "text", text: "warm cache evidence ".repeat(2000) }], details: {} }; } })] : []),
       ...(options.tailImage ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({ name: "tail_result", label: "Tail image", description: "Return a second image.", parameters: Type.Object({}), async execute() { return { content: [tailImage], details: {} }; } })] : []), pi => imageContext(pi, { configPath })] });
   await loader.reload();
@@ -209,6 +215,12 @@ test("configuration validates display mode and enable flag", async t => {
     await writeFile(file, JSON.stringify({ maxCumulativeDeferredBase64Bytes: value }));
     assert.throws(() => readTrimConfig(file), /maxCumulativeDeferredBase64Bytes must be a non-negative integer/);
   }
+  for (const value of [true, "preview", [1], [""], [" preview"]]) {
+    await writeFile(file, JSON.stringify({ replaceableImageTools: value }));
+    assert.throws(() => readTrimConfig(file), /exact tool names/);
+  }
+  await writeFile(file, '{"replaceableImageTools":["preview"]}');
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableImageTools: ["preview"] });
   await writeFile(file, '{"cacheAware":false,"compactionGuard":false,"cacheHorizonRequests":8,"maxDeferredBase64Bytes":0,"maxCumulativeDeferredBase64Bytes":0}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, cacheAware: false, compactionGuard: false, cacheHorizonRequests: 8, maxDeferredBase64Bytes: 0, maxCumulativeDeferredBase64Bytes: 0 });
 });
@@ -417,4 +429,43 @@ test("cache-aware policy reduces simulated prefix-rebuild cost at the expense of
   assert(cost(balanced) < cost(immediate));
   assert(bytes(balanced) > bytes(immediate));
   console.log(`Synthetic prefix-cache scenario: immediate $${cost(immediate).toFixed(6)} / ${bytes(immediate)} B; balanced $${cost(balanced).toFixed(6)} / ${bytes(balanced)} B (simulated input/cache cost, not billing).`);
+});
+
+test("Pi SDK sends fewer intermediate image bytes across 55 tool calls and recalls the original from disk-backed history", async t => {
+  const images = Array.from({ length: 60 }, (_, i): ImageContent => {
+    const type = Buffer.from("tEXt"), data = Buffer.from(`Fixture\0${String(i).padStart(2, "0")}`);
+    const chunk = Buffer.alloc(data.length + 12);
+    chunk.writeUInt32BE(data.length);
+    type.copy(chunk, 4); data.copy(chunk, 8);
+    chunk.writeUInt32BE(crc32(Buffer.concat([type, data])), 8 + data.length);
+    return { type: "image", mimeType: "image/png", data: Buffer.concat([fixture.subarray(0, -12), chunk, fixture.subarray(-12)]).toString("base64") };
+  });
+  const references = images.slice(0, 5), previews = images.slice(5);
+  const baseline = await setup(t, { display: "off" }, true, { previews });
+  const optimized = await setup(t, { replaceableImageTools: ["preview"] }, true, { previews });
+  for (const trial of [baseline, optimized]) {
+    await trial.session.prompt("Review the reference images and preview updates", { images: references });
+    assert.equal(trial.bodies.length, 57);
+    const persisted = SessionManager.open(trial.session.sessionManager.getSessionFile()!);
+    const serialized = JSON.stringify(persisted.getBranch());
+    for (const original of images) assert(serialized.includes(original.data), "the original image persists in the session file");
+    assert(trial.bodies.at(-1)!.includes(previews[0].data), "the original first preview is available after recall");
+  }
+  const metrics = (bodies: string[]) => bodies.reduce((total, body) => {
+    const blocks = [...body.matchAll(/data:image\/[^;"\s]+;base64,([A-Za-z0-9+/=]+)/g)];
+    return { blocks: total.blocks + blocks.length, bytes: total.bytes + blocks.reduce((n, m) => n + m[1].length, 0), json: total.json + Buffer.byteLength(body) };
+  }, { blocks: 0, bytes: 0, json: 0 });
+  const untrimmed = metrics(baseline.bodies), trimmed = metrics(optimized.bodies);
+  assert.equal(untrimmed.blocks, 1880);
+  assert.equal(trimmed.blocks, 342);
+  assert(trimmed.bytes < untrimmed.bytes * 0.2);
+  for (let i = 1; i <= previews.length; i++) {
+    const body = optimized.bodies[i];
+    for (const reference of references) assert(body.includes(reference.data));
+    assert(body.includes(previews[i - 1].data));
+    if (i > 1) assert(!body.includes(previews[0].data));
+  }
+  const stats = optimized.entries().at(-1)!.data.stats;
+  assert.equal(stats.successfulRecalls, 1);
+  console.log(`SDK 60-image workload: ${untrimmed.blocks} → ${trimmed.blocks} blocks; ${untrimmed.bytes} → ${trimmed.bytes} Base64 bytes; ${untrimmed.json} → ${trimmed.json} serialized request bytes; 57 requests each (mock model).`);
 });

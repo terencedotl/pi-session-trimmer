@@ -195,3 +195,56 @@ test("source lookup reuses hashes across Pi context clones and rejects changed o
     syncBuiltinESMExports();
   }
 });
+
+test("configured intermediate previews reduce cumulative payload while retaining original attachments and session data", () => {
+  const images = Array.from({ length: 60 }, (_, i) => ({ ...image, data: Buffer.alloc(2048, i).toString("base64") }));
+  const history: AgentMessage[] = [user(images.slice(0, 5))];
+  const tools = ["preview"];
+  let baselineBlocks = 0, trimmedBlocks = 0, baselineBytes = 0, trimmedBytes = 0;
+  for (let i = 5; i < images.length; i++) {
+    history.push(assistant("toolUse"), result(images[i], `preview-${i}`, tools[0]));
+    const original = structuredClone(history);
+    const baseline = projectImages(history, () => true);
+    const projected = projectImages(history, () => true, imageId, undefined, tools);
+    const sent = (messages: AgentMessage[]) => messages.flatMap(message => message.role === "user" || message.role === "toolResult" ? Array.isArray(message.content) ? message.content.filter(block => block.type === "image") : [] : []);
+    const before = sent(baseline.messages), after = sent(projected.messages);
+    assert.deepEqual(after, [...images.slice(0, 5), images[i]]);
+    assert.deepEqual(history, original);
+    assert.equal(findImage(history, imageId(images[5])), images[5]);
+    baselineBlocks += before.length;
+    trimmedBlocks += after.length;
+    baselineBytes += before.reduce((n, block) => n + block.data.length, 0);
+    trimmedBytes += after.reduce((n, block) => n + block.data.length, 0);
+  }
+  assert.equal(baselineBlocks, 1815);
+  assert.equal(trimmedBlocks, 330);
+  assert(trimmedBytes < baselineBytes * 0.2);
+  console.log(`60-image lifecycle: ${baselineBlocks} → ${trimmedBlocks} blocks; ${baselineBytes} → ${trimmedBytes} Base64 bytes across 55 projections.`);
+});
+
+test("only configured, successfully processed earlier preview batches may become references", () => {
+  const tools = ["preview", RECALL_TOOL];
+  const a = result(image, "a", "preview");
+  const b = result(secondImage, "b", "preview");
+  const c = result(thirdImage, "c", "preview");
+  const project = (messages: AgentMessage[], recoverable = () => true) => projectImages(messages, recoverable, imageId, undefined, tools);
+  const base = [user("inspect"), assistant("toolUse"), a];
+  for (const reason of ["error", "aborted", "length"] as const) {
+    assert.equal(project([...base, assistant(reason), b]).omittedImages, 0);
+  }
+  assert.equal(project([...base, b]).omittedImages, 0, "parallel results must all remain in the same batch");
+  assert.equal(project([...base, assistant("toolUse"), { ...b, isError: true }]).omittedImages, 0);
+  assert.equal(project([...base, assistant("toolUse"), result(secondImage, "read", "read_image")]).omittedImages, 0);
+  assert.equal(project([...base, assistant("toolUse"), b, c]).omittedImages, 1);
+  assert.equal(project([...base, assistant("toolUse"), b], () => false).omittedImages, 0);
+  const unbacked = projectImages([...base, assistant("toolUse"), b], () => true, block => block === secondImage ? undefined : imageId(block), undefined, tools);
+  assert.equal(unbacked.omittedImages, 0);
+  const duplicate = project([...base, assistant("toolUse"), result(image, "again", "preview")]);
+  assert.deepEqual(duplicate.messages[2], a, "exact duplicates keep the first visible copy");
+  const recalled = [...base, assistant("toolUse"), b, assistant("toolUse"), result(image, "recall", RECALL_TOOL), assistant("toolUse"), c];
+  const trimmed = project(recalled);
+  assert.equal(countImages(trimmed.messages, image), 1);
+  assert.deepEqual(trimmed.messages[6], recalled[6], "an explicitly recalled image remains visible");
+  assert.equal(countImages(trimmed.messages, secondImage), 0);
+  assert.equal(countImages(trimmed.messages, thirdImage), 1);
+});

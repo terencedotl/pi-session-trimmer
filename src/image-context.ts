@@ -57,7 +57,32 @@ export function indexSourceImages(messages: readonly AgentMessage[]) {
   };
 }
 
-export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true) {
+function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, tools: readonly string[]) {
+  if (!tools.length) return () => false;
+  const latest = new Map<string, { generation: number; ids: Set<string> }>();
+  const generations = new Map<number, number>();
+  let generation = 0;
+  for (let i = start; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")) generation++;
+    if (message.role !== "toolResult" || message.isError || message.toolName === RECALL_TOOL || !tools.includes(message.toolName)) continue;
+    const ids = (imageBlocks(message) ?? []).flatMap(block => block.type === "image" ? identify(block) ?? [] : []);
+    if (!ids.length) continue;
+    generations.set(i, generation);
+    let batch = latest.get(message.toolName);
+    // Parallel results share a generation; failed responses do not advance it.
+    if (batch?.generation !== generation) latest.set(message.toolName, batch = { generation, ids: new Set() });
+    for (const id of ids) batch.ids.add(id);
+  }
+  return (i: number, id: string) => {
+    const message = messages[i];
+    const at = generations.get(i);
+    const batch = message.role === "toolResult" ? latest.get(message.toolName) : undefined;
+    return at !== undefined && batch !== undefined && at < batch.generation && !batch.ids.has(id);
+  };
+}
+
+export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = []) {
   let completedThrough = -1;
   let pendingStop = -1;
   // Tool calls do not prove the model has finished using the visual evidence.
@@ -74,6 +99,7 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
   const result = messages.slice();
   const includedImages = new Set<string>();
   const activeImages = new Set<string>();
+  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, replaceableImageTools);
   for (let i = completedThrough + 1; i < messages.length; i++) {
     for (const block of imageBlocks(messages[i]) ?? []) {
       if (block.type === "image") {
@@ -92,13 +118,18 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
       const id = identify(block);
       if (!id) return block;
       const active = i > completedThrough;
-      if (active && !includedImages.has(id)) {
+      const firstActive = active && !includedImages.has(id);
+      if (firstActive && !isRetired(i, id)) {
         includedImages.add(id);
         return block;
       }
       // The same reference text remains valid when its first visible copy becomes historical.
       const text = `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
-      if (block.data.length <= text.length || !recoverable(id) || !shouldReplace(i, j, active, activeImages.has(id))) return block;
+      const mandatory = active ? !firstActive : activeImages.has(id);
+      if (block.data.length <= text.length || !recoverable(id) || !shouldReplace(i, j, active, mandatory)) {
+        if (active) includedImages.add(id);
+        return block;
+      }
       omittedImages++;
       omittedBase64Bytes += block.data.length;
       return { type: "text" as const, text };

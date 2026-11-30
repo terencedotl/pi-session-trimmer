@@ -34,7 +34,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       ids.set(block, id);
       return id;
     };
-    return { full: projectImages(messages, () => true, identify), identify };
+    return { full: projectImages(messages, () => true, identify, undefined, config.replaceableImageTools), identify };
   };
 
   const forStats = (update: (stats: TrimStatistics) => void) => {
@@ -125,7 +125,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   pi.registerTool({
     name: RECALL_TOOL,
     label: "Recall context image",
-    description: "Read an original image from the current conversation by its image-reference ID. Completed-task images may become references. Use this tool only when exact visual details are needed and not already visible. Distinct images stay available throughout the current user task.",
+    description: "Read an original image from the current conversation by its image-reference ID. Completed-task images and configured replaceable previews may become references. Use this tool only when exact visual details are needed and not already visible. Recalled images stay available throughout the current task.",
     parameters: Type.Object({ id: Type.String({ description: "The exact 64-character image reference ID.", pattern: "^[a-f0-9]{64}$" }) }),
     async execute(_toolCallId, { id }, _signal, _onUpdate, ctx) {
       forStats(stats => { stats.recallAttempts++; });

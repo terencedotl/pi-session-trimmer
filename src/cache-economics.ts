@@ -142,7 +142,7 @@ export function estimateCacheDecision(input: {
 }
 
 export function chooseProjection(raw: AgentMessage[], full: ImageProjection, identify: Identify, previous: WarmProjection | undefined,
-  model: Pick<Model<string>, "cost" | "contextWindow">, policy: CachePolicy, windowPressure: boolean, now = Date.now(), cumulativeDeferredBytes = 0): { projection: ImageProjection; snapshot?: ProjectionSnapshot; decision?: CacheDecision } {
+  model: Pick<Model<string>, "cost" | "contextWindow">, policy: CachePolicy & { replaceableImageTools?: readonly string[] }, windowPressure: boolean, now = Date.now(), cumulativeDeferredBytes = 0): { projection: ImageProjection; snapshot?: ProjectionSnapshot; decision?: CacheDecision } {
   if (!policy.cacheAware) return { projection: full };
   const hasImages = raw.some(message => (message.role === "user" || message.role === "toolResult") && Array.isArray(message.content) && message.content.some(block => block.type === "image"));
   if (!hasImages) return { projection: full };
@@ -157,7 +157,7 @@ export function chooseProjection(raw: AgentMessage[], full: ImageProjection, ide
   })) return { projection: full, snapshot: candidate };
   const stableMask = (i: number, j: number, _active: boolean, mandatory: boolean) => candidate.omitted.has(blockKey(i, j)) && (mandatory || deployed(i, j));
   // Keep active duplicates, historical copies of active images, and already deployed references trimmed.
-  const stable = projectImages(raw, () => true, identify, stableMask);
+  const stable = projectImages(raw, () => true, identify, stableMask, policy.replaceableImageTools);
   const bytes = full.omittedBase64Bytes - stable.omittedBase64Bytes;
   if (bytes <= 0) return { projection: full, snapshot: candidate };
   const previousInput = previous.usage.input + previous.usage.cacheRead + previous.usage.cacheWrite;
@@ -228,6 +228,6 @@ export function chooseProjection(raw: AgentMessage[], full: ImageProjection, ide
   const decision: CacheDecision = { ...chosen.decision, reason: reason ?? (deferredBase64Bytes ? "selective" : "economic"), deferredBase64Bytes };
   if (!deferredBase64Bytes) return { projection: full, snapshot: candidate, decision };
   const projection = projectImages(raw, () => true, identify, (i, j, active, mandatory) => candidate.omitted.has(blockKey(i, j)) &&
-    (stableMask(i, j, active, mandatory) || rawSegments.offset(i, j) >= chosen.index));
+    (stableMask(i, j, active, mandatory) || rawSegments.offset(i, j) >= chosen.index), policy.replaceableImageTools);
   return { projection, snapshot: snapshotProjection(raw, projection.messages, identify, candidate.raw), decision };
 }

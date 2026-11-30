@@ -6,8 +6,8 @@ import { defaultCachePolicy, type CacheDecision, type CachePolicy } from "./cach
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
-export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean }
-export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true };
+export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; replaceableImageTools: readonly string[] }
+export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true, replaceableImageTools: [] };
 
 export function readTrimConfig(path: string): TrimConfig {
   let data: unknown;
@@ -18,11 +18,12 @@ export function readTrimConfig(path: string): TrimConfig {
     throw error;
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("Expected a configuration object.");
-  const { enabled, display, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard } = data as Partial<TrimConfig>;
+  const { enabled, display, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, replaceableImageTools } = data as Partial<TrimConfig>;
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("enabled must be a boolean.");
   if (display !== undefined && display !== "summary" && display !== "off") throw new Error("display must be summary or off.");
   if (cacheAware !== undefined && typeof cacheAware !== "boolean") throw new Error("cacheAware must be a boolean.");
   if (compactionGuard !== undefined && typeof compactionGuard !== "boolean") throw new Error("compactionGuard must be a boolean.");
+  if (replaceableImageTools !== undefined && (!Array.isArray(replaceableImageTools) || !replaceableImageTools.every(name => typeof name === "string" && name.length > 0 && name === name.trim()))) throw new Error("replaceableImageTools must be an array of exact tool names.");
   if (cacheHorizonRequests !== undefined && (!Number.isSafeInteger(cacheHorizonRequests) || cacheHorizonRequests < 1)) throw new Error("cacheHorizonRequests must be a positive integer.");
   if (maxDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxDeferredBase64Bytes) || maxDeferredBase64Bytes < 0)) throw new Error("maxDeferredBase64Bytes must be a non-negative integer.");
   if (maxCumulativeDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxCumulativeDeferredBase64Bytes) || maxCumulativeDeferredBase64Bytes < 0)) throw new Error("maxCumulativeDeferredBase64Bytes must be a non-negative integer.");
@@ -30,7 +31,7 @@ export function readTrimConfig(path: string): TrimConfig {
     cacheAware: cacheAware ?? defaultConfig.cacheAware, cacheHorizonRequests: cacheHorizonRequests ?? defaultConfig.cacheHorizonRequests,
     maxDeferredBase64Bytes: maxDeferredBase64Bytes ?? defaultConfig.maxDeferredBase64Bytes,
     maxCumulativeDeferredBase64Bytes: maxCumulativeDeferredBase64Bytes ?? defaultConfig.maxCumulativeDeferredBase64Bytes,
-    compactionGuard: compactionGuard ?? defaultConfig.compactionGuard };
+    compactionGuard: compactionGuard ?? defaultConfig.compactionGuard, replaceableImageTools: replaceableImageTools ?? defaultConfig.replaceableImageTools };
 }
 
 export interface ProjectionMetrics {
