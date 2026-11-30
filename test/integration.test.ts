@@ -183,3 +183,33 @@ test("native Messages threads keep incremental continuation instead of replaying
   assert.deepEqual(bodies.map(body => JSON.parse(body).thread.type), ["create", "continue"]);
   assert.deepEqual(bodies.map(body => imageCount(body)), [1, 0]);
 });
+
+test("stateless serializers preserve current previews and turn older configured previews into recoverable references", async () => {
+  const old = { ...image, data: Buffer.alloc(2048, 1).toString("base64") };
+  const latest = { ...image, data: Buffer.alloc(2048, 2).toString("base64") };
+  for (const api of ["openai-completions", "openai-responses", "anthropic-messages"] as const) {
+    const call = (id: string, timestamp: number): AssistantMessage => ({ role: "assistant", api, provider: model.provider, model: model.id, content: [{ type: "toolCall", id, name: "preview", arguments: {} }], stopReason: "toolUse", timestamp,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+    const messages = [
+      { role: "user" as const, content: [image], timestamp: 1 },
+      call("preview-1", 2), { role: "toolResult" as const, toolName: "preview", toolCallId: "preview-1", content: [old], timestamp: 3, isError: false },
+      call("preview-2", 4), { role: "toolResult" as const, toolName: "preview", toolCallId: "preview-2", content: [latest], timestamp: 5, isError: false },
+    ];
+    const projected = projectImages(messages, () => true, imageId, undefined, ["preview"]);
+    const context = normalizeContext({ messages: projected.messages.filter(message => message.role === "user" || message.role === "assistant" || message.role === "toolResult" || message.role === "system") });
+    let received = false;
+    const options = { apiKey: "local-fixture", maxRetries: 0, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? init.body : await new Request(input, init).text();
+      assert.equal(imageCount(body, image.data), 1);
+      assert.equal(imageCount(body, latest.data), 1);
+      assert.equal(imageCount(body, old.data), 0);
+      assert(body.includes(imageId(old)));
+      received = true;
+      return new Response(JSON.stringify({ error: { message: "intentional local measurement" } }), { status: 400, headers: { "content-type": "application/json" } });
+    } };
+    if (api === "openai-completions") await streamCompletions(model, context, options).result();
+    else if (api === "openai-responses") await streamResponses({ ...model, api }, context, options).result();
+    else await streamAnthropic({ ...model, api, compat: undefined }, context, options).result();
+    assert(received, api);
+  }
+});

@@ -6,7 +6,7 @@ Reduce repeated Base64 image uploads in Pi without discarding active visual evid
 
 ## Installation
 
-Current release: `0.4.0`.
+Current release: `0.5.0`.
 
 ```sh
 pi install npm:pi-image-context-trimmer
@@ -64,13 +64,29 @@ Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, imag
 
 ## Validation
 
-`npm run check` passes type checking and 60 unit and Pi SDK integration tests.
+`npm run check` passes type checking and 61 unit and Pi SDK integration tests.
 
 ### Configured intermediate previews (local SDK)
 
 Five reference images and 55 successive distinct PNG previews, with one explicit recall in both trials: the original active-image policy sent 1,880 image blocks (31,192,960 Base64 bytes); the configured preview policy sent 342 blocks (5,674,464 bytes), **81.8% less**, across 57 requests each. All originals remained byte-identical in disk-backed session history. This fixture uses a deterministic mock model and measures actual serialized local HTTP requests, not visual accuracy or billing.
 
-### Latest real-model comparison
+### Intermediate previews (GPT-6.2 Sol, SSE)
+
+Each paired trial used five attached reference images and six sequential preview results, default cache economics, separate sessions, and exact-match scoring. The configured policy sent **26.8% fewer Base64 bytes** in the intended task (only the latest preview remains relevant). When two earlier previews were needed, two recalls eliminated the payload saving. Configure only genuinely replaceable previews.
+
+| Metric | Latest preview: 0.4.0 | Latest preview: 0.5.0 | Revisit earlier previews: 0.4.0 | Revisit earlier previews: 0.5.0 |
+|---|---:|---:|---:|---:|
+| Base64 bytes | 4,270,920 | 3,127,128 | 4,270,920 | 4,271,656 |
+| Serialized request bytes | 4,300,318 | 3,157,173 | 4,300,402 | 4,315,433 |
+| Model requests / recalls | 7 / 0 | 7 / 0 | 7 / 0 | 9 / 2 |
+| Reported total tokens | 8,673 | 8,365 | 8,733 | 12,061 |
+| Estimated catalog cost | $0.012152 | $0.012266 | $0.014848 | $0.018015 |
+| Observed elapsed time | 44.9 s | 37.0 s | 40.7 s | 46.3 s |
+| Correct fields | 6/6 | 6/6 | 8/8 | 8/8 |
+
+Each pair is a single observed trial, not a billing or latency guarantee. An additional 12-preview comparison stopped on request nine in both versions and could not be scored; the 55-preview workload above is a local SDK measurement, not a completed real-model comparison.
+
+### 0.4.0 real-model comparison
 
 GPT-6.2 Sol, 2026-11-27: a fresh on/off pair using the same four prompts, eight synthetic document images, exact-match scoring, and separate sessions with native compaction disabled. Both trials completed.
 
