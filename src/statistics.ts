@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+﻿import { readFileSync } from "node:fs";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { EntryRenderer } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
@@ -8,8 +8,8 @@ import { defaultCachePolicy, type CacheDecision, type CachePolicy } from "./cach
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
-export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; replaceableImageTools: readonly string[]; replaceableReadPaths: readonly string[]; artifactManifest?: ArtifactManifestConfig }
-export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true, replaceableImageTools: [], replaceableReadPaths: [] };
+export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; replaceableImageTools: readonly string[]; replaceableReadDirs: readonly string[]; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig }
+export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true, replaceableImageTools: [], replaceableReadDirs: [], maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
 
 export function readTrimConfig(path: string): TrimConfig {
   let data: unknown;
@@ -20,13 +20,18 @@ export function readTrimConfig(path: string): TrimConfig {
     throw error;
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("Expected a configuration object.");
-  const { enabled, display, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, replaceableImageTools, replaceableReadPaths } = data as Partial<TrimConfig>;
+  const { enabled, display, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, replaceableImageTools, replaceableReadDirs, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
+  if (Object.hasOwn(data as object, "replaceableReadPaths")) throw new Error("replaceableReadPaths was removed; configure replaceableReadDirs instead.");
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("enabled must be a boolean.");
   if (display !== undefined && display !== "summary" && display !== "off") throw new Error("display must be summary or off.");
   if (cacheAware !== undefined && typeof cacheAware !== "boolean") throw new Error("cacheAware must be a boolean.");
   if (compactionGuard !== undefined && typeof compactionGuard !== "boolean") throw new Error("compactionGuard must be a boolean.");
   if (replaceableImageTools !== undefined && (!Array.isArray(replaceableImageTools) || !replaceableImageTools.every(name => typeof name === "string" && name.length > 0 && name === name.trim()))) throw new Error("replaceableImageTools must be an array of exact tool names.");
-  if (replaceableReadPaths !== undefined && (!Array.isArray(replaceableReadPaths) || !replaceableReadPaths.every(isPreviewPath))) throw new Error("replaceableReadPaths must be an array of exact absolute or working-directory-relative paths.");
+  if (replaceableReadDirs !== undefined && (!Array.isArray(replaceableReadDirs) || !replaceableReadDirs.every(isPreviewPath))) throw new Error("replaceableReadDirs must be an array of absolute or working-directory-relative directories.");
+  if (maxRequestImages !== undefined && (!Number.isSafeInteger(maxRequestImages) || maxRequestImages < 0)) throw new Error("maxRequestImages must be a non-negative integer.");
+  if (maxRequestImageBytes !== undefined && (!Number.isSafeInteger(maxRequestImageBytes) || maxRequestImageBytes < 0)) throw new Error("maxRequestImageBytes must be a non-negative integer.");
+  if (imageOffloadCountQuantum !== undefined && (!Number.isSafeInteger(imageOffloadCountQuantum) || imageOffloadCountQuantum < 1)) throw new Error("imageOffloadCountQuantum must be a positive integer.");
+  if (imageOffloadByteQuantum !== undefined && (!Number.isSafeInteger(imageOffloadByteQuantum) || imageOffloadByteQuantum < 1)) throw new Error("imageOffloadByteQuantum must be a positive integer.");
   if (cacheHorizonRequests !== undefined && (!Number.isSafeInteger(cacheHorizonRequests) || cacheHorizonRequests < 1)) throw new Error("cacheHorizonRequests must be a positive integer.");
   if (maxDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxDeferredBase64Bytes) || maxDeferredBase64Bytes < 0)) throw new Error("maxDeferredBase64Bytes must be a non-negative integer.");
   if (maxCumulativeDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxCumulativeDeferredBase64Bytes) || maxCumulativeDeferredBase64Bytes < 0)) throw new Error("maxCumulativeDeferredBase64Bytes must be a non-negative integer.");
@@ -36,7 +41,11 @@ export function readTrimConfig(path: string): TrimConfig {
     maxDeferredBase64Bytes: maxDeferredBase64Bytes ?? defaultConfig.maxDeferredBase64Bytes,
     maxCumulativeDeferredBase64Bytes: maxCumulativeDeferredBase64Bytes ?? defaultConfig.maxCumulativeDeferredBase64Bytes,
     compactionGuard: compactionGuard ?? defaultConfig.compactionGuard, replaceableImageTools: replaceableImageTools ?? defaultConfig.replaceableImageTools,
-    replaceableReadPaths: replaceableReadPaths ?? defaultConfig.replaceableReadPaths };
+    replaceableReadDirs: replaceableReadDirs ?? defaultConfig.replaceableReadDirs,
+    maxRequestImages: maxRequestImages ?? defaultConfig.maxRequestImages,
+    maxRequestImageBytes: maxRequestImageBytes ?? defaultConfig.maxRequestImageBytes,
+    imageOffloadCountQuantum: imageOffloadCountQuantum ?? defaultConfig.imageOffloadCountQuantum,
+    imageOffloadByteQuantum: imageOffloadByteQuantum ?? defaultConfig.imageOffloadByteQuantum };
 }
 
 export interface ProjectionMetrics {
@@ -45,10 +54,12 @@ export interface ProjectionMetrics {
   omittedImages: number;
   omittedBase64Bytes: number;
   referenceBytes: number;
+  budgetImages: number;
+  budgetBytes: number;
 }
 
-export function measureProjection(messages: readonly AgentMessage[], projected?: { messages: readonly AgentMessage[]; omittedImages: number; omittedBase64Bytes: number }): ProjectionMetrics {
-  const metrics = { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: projected?.omittedImages ?? 0, omittedBase64Bytes: projected?.omittedBase64Bytes ?? 0, referenceBytes: 0 };
+export function measureProjection(messages: readonly AgentMessage[], projected?: { messages: readonly AgentMessage[]; omittedImages: number; omittedBase64Bytes: number; budgetImages?: number; budgetBytes?: number }): ProjectionMetrics {
+  const metrics = { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: projected?.omittedImages ?? 0, omittedBase64Bytes: projected?.omittedBase64Bytes ?? 0, referenceBytes: 0, budgetImages: projected?.budgetImages ?? 0, budgetBytes: projected?.budgetBytes ?? 0 };
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i];
     if ((message.role !== "user" && message.role !== "toolResult") || !Array.isArray(message.content)) continue;
@@ -95,7 +106,7 @@ export interface TrimStatistics extends ProjectionMetrics {
 }
 
 export function emptyStatistics(): TrimStatistics {
-  return { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
+  return { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
 }
 
 export function recordProjection(stats: TrimStatistics, metrics: ProjectionMetrics, bypass?: BypassReason): void {
@@ -104,6 +115,8 @@ export function recordProjection(stats: TrimStatistics, metrics: ProjectionMetri
   stats.omittedImages += metrics.omittedImages;
   stats.omittedBase64Bytes += metrics.omittedBase64Bytes;
   stats.referenceBytes += metrics.referenceBytes;
+  stats.budgetImages += metrics.budgetImages;
+  stats.budgetBytes += metrics.budgetBytes;
   if (bypass) {
     stats.bypassedProjections++;
     stats.bypassReasons[bypass] = (stats.bypassReasons[bypass] ?? 0) + 1;
@@ -133,6 +146,7 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
   box.addChild(new Text(`${theme.fg("accent", "Image Context Trimmer")} · ${scope}`, 0, 0));
   if (data.scope === "session") box.addChild(new Text(`Trimming: ${data.config.enabled ? "on" : "off"} · ${data.bypass ? "bypassed" : "eligible"} · Auto display: ${data.config.display}`, 0, 0));
   box.addChild(new Text(`Image blocks ${s.imageBlocks} → ${s.imageBlocks - s.omittedImages} · ${s.omittedImages} replaced · Base64 omitted ${formatBytes(s.omittedBase64Bytes)}${percent}`, 0, 0));
+  if (s.budgetImages > 0) box.addChild(new Text(`Request budget: ${s.budgetImages} oldest image(s) replaced · ${formatBytes(s.budgetBytes)} removed (cap ${data.config.maxRequestImages || "off"} images / ${data.config.maxRequestImageBytes ? formatBytes(data.config.maxRequestImageBytes) : "off"})`, 0, 0));
   if (s.recallAttempts > 0) box.addChild(new Text(`Image recalls ${s.successfulRecalls}/${s.recallAttempts} successful`, 0, 0));
   const reasons = Object.entries(s.bypassReasons).map(([reason, count]) => `${reason} (${count})`).join(", ");
   if (data.bypass || reasons) box.addChild(new Text(theme.fg("dim", `Bypass: ${data.bypass ?? reasons}`), 0, 0));

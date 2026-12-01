@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { PREVIEW_GROUP_DETAIL, READ_PREVIEW_PATH_DETAIL } from "../../src/image-context.ts";
+import { PREVIEW_GROUP_DETAIL, READ_PREVIEW_DIR_DETAIL } from "../../src/image-context.ts";
 
 type Extension = (pi: ExtensionAPI, options: { configPath: string }) => void;
 const input = (n: number) => `input-${n}.png`;
@@ -21,20 +21,24 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
   const cwd = await mkdtemp(join(tmpdir(), "pi-preview-groups-"));
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
+  await mkdir(join(cwd, "previews", "desktop"), { recursive: true });
+  await mkdir(join(cwd, "previews", "mobile"), { recursive: true });
   const configPath = join(agentDir, "image-context-trimmer.json");
   await writeFile(configPath, JSON.stringify({ display: "off", ...config }));
   for (const [n, image] of images.entries()) await writeFile(join(cwd, input(n)), Buffer.from(image.data, "base64"));
+  // Each preview directory is one replaceable group; every iteration of the same view overwrites its own file.
+  const slots: Record<string, number> = { "previews/desktop/1.png": 1, "previews/mobile/1.png": 3, "previews/desktop/2.png": 6, "previews/mobile/2.png": 9 };
+  for (const [slot, n] of Object.entries(slots)) await writeFile(join(cwd, slot), Buffer.from(images[n].data, "base64"));
 
   const read = (path: string, image: number, group?: string) => ({ name: "read", args: { path }, image, group });
-  const copy = (n: number, path: string) => ({ name: "bash", args: { command: `cp ${input(n)} ${path}` }, image: undefined, group: undefined });
   const capture = (n: number, group: string) => ({ name: "capture_preview", args: { n, group }, image: n, group: "tool:" + group });
   const steps = [
-    copy(1, "desktop.png"), read("desktop.png", 1, "read:desktop"), read(input(2), 2),
-    copy(3, "mobile.png"), read("mobile.png", 3, "read:mobile"),
+    read("previews/desktop/1.png", 1, "read:desktop"), read(input(2), 2),
+    read("previews/mobile/1.png", 3, "read:mobile"),
     capture(4, "desktop"), capture(5, "mobile"),
-    copy(6, "desktop.png"), read("./desktop.png", 6, "read:desktop"),
+    read("previews/desktop/2.png", 6, "read:desktop"),
     capture(7, "desktop"), read(input(8), 8),
-    copy(9, "mobile.png"), read("mobile.png", 9, "read:mobile"), capture(10, "mobile"),
+    read("previews/mobile/2.png", 9, "read:mobile"), capture(10, "mobile"),
   ].filter(step => !nativeOnly || step.name !== "capture_preview");
   const originalIndices = [0, ...steps.flatMap(step => step.image === undefined ? [] : [step.image])];
   const required = new Set([0]);
@@ -108,7 +112,7 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
       const imageResults = results.flatMap(result => result.content.filter(block => block.type === "image"));
       assert.equal(imageResults.length, originalIndices.length - 1);
       assert.deepEqual(imageResults.map(block => block.data), steps.flatMap(step => step.image === undefined ? [] : [images[step.image].data]));
-      const markers = results.filter(result => result.toolName === "read" && (result.details as Record<string, unknown> | undefined)?.[READ_PREVIEW_PATH_DETAIL]);
+      const markers = results.filter(result => result.toolName === "read" && (result.details as Record<string, unknown> | undefined)?.[READ_PREVIEW_DIR_DETAIL]);
       if (strict) assert.equal(markers.length, 4);
       const persisted = await readFile(manager.getSessionFile()!, "utf8");
       for (const n of originalIndices) assert(persisted.includes(images[n].data), "Original image missing from session JSONL");

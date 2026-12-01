@@ -26,7 +26,7 @@ pi -e ./src/index.ts
 ## 核心功能
 
 - **保留证据：** 默认保留当前任务的不同图片，去除完全重复的图片，将符合条件的已完成任务图片转换为 SHA-256 引用。`recall_context_image` 可以从当前会话分支恢复原图。
-- **可选的预览保留策略：** 通过原生 `read` 的明确文件路径或配置的工具输出对可替换预览分组。同组更新的批次才能使已处理的较早预览符合裁剪资格；其他分组、用户附件、独立图像和显式召回图片继续保留。
+- **可选的预览保留策略：** 通过原生 `read` 的目录或配置的工具输出对可替换预览分组。同组更新的批次才能使已处理的较早预览符合裁剪资格；其他分组、用户附件、独立图像和显式召回图片继续保留。
 - **保护缓存：** 按有序内容块比较前缀，权衡缓存重建成本和后续读取节省，选择经济的历史图片后缀，而非整批裁剪；考虑裁剪前后的计价分档。参考 [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/097fad0105181dd93003eb4948a0d649a550bfe2/src/sol-pi/extensions/online-context-compact/economics.ts)。
 - **限制传输：** 对暂缓裁剪的 Base64 设置单次及累计预算；上下文容量压力优先于暂缓策略。
 - **可选的文件归档清单：** 显式登记图片及其他受管理文件，每轮任务结束后生成独立会话的 JSON 清单，记录 `archive`、`delete`、`upload` 三种处置意图。任意接入程序均可读取，插件不执行文件处置。参见[归档清单接入文档](docs/artifact-manifest.md)。
@@ -48,18 +48,24 @@ pi -e ./src/index.ts
   "maxCumulativeDeferredBase64Bytes": 4194304,
   "compactionGuard": true,
   "replaceableImageTools": [],
-  "replaceableReadPaths": [],
+  "replaceableReadDirs": [],
+  "maxRequestImages": 0,
+  "maxRequestImageBytes": 0,
+  "imageOffloadCountQuantum": 5,
+  "imageOffloadByteQuantum": 2621440,
   "artifactManifest": false
 }
 ```
 
 `cacheAware: false` 或任一字节预算设为 `0` 表示优先节省传输。请求次数仅是假定的计算范围，不是预测。符合条件的历史全部裁剪后，或缓存/会话上下文变更时累计预算重置，统计值仍累计。SDK 宿主可覆盖 `configPath`。
 
-原生工具通过 `replaceableReadPaths` 配置准确的可替换预览文件路径，例如 `["previews/desktop.png", "previews/mobile.png"]`。路径为绝对路径或相对于会话工作目录的路径；每个路径属于独立分组。通过 Bash 生成预览，再使用 Pi 原生 `read` 读取。Trimmer 为已启用并配置的路径提供提示，不创建、移动、覆盖或删除预览文件。仅在同一视图的可替换迭代中使用这些路径；参考图、前后对比图、独立页面及交付物应使用其他路径。即使物理预览文件发生变化，会话中的原始图像仍可召回。未知路径、失败读取、嵌套读取及不支持的路径别名（如 `~`、`@` 和文件 URL）不参与分组。已验证 Pi 本地原生读取实现。
+原生工具通过 `replaceableReadDirs` 配置仅存放一次性预览的目录，例如 `["/tmp/shots"]`。目录下任意深度的文件被 `read` 读取后，共享该目录的可替换预览分组：模型成功响应且同一目录出现更新的预览后，更早的预览会转换为 SHA-256 引用。路径为绝对路径或相对于会话工作目录；目录互相嵌套时以最具体的那个为准。trimmer 只为已启用的目录补充提示，不创建、移动、覆盖或删除预览文件。参考图、前后对比、独立页面与交付物请放在这些目录之外；写入已配置目录的文件即被视为可替换。读取失败、嵌套读取及不支持的路径别名（`~`、`@`、文件 URL）不参与分组。已用 Pi 本地原生读取实现验证。
 
-直接返回图像的工具通过 `replaceableImageTools` 配置准确的工具名称，例如 `["capture_preview"]`。每个选定工具默认使用一个预览分组。工具也可随图像返回 `details: { imageContextTrimmerPreviewGroup: "desktop" }`，用稳定且非空的分组字符串区分独立视图。分组限定在对应工具内，与原生读取路径分组隔离。通用 `read` 不通过工具名称列表获得提前裁剪资格；应将该列表中宽泛的 `read` 配置迁移至明确的预览路径。两份列表均为空时保留不同的活跃图像。待处理、失败及并行批次受到保护，现有缓存与带宽决策仍然适用。
+分组限定在对应工具内，不与原生读取的目录分组混合。
 
-启用 `artifactManifest` 时配置独立的绝对文件管理根目录和清单目录，通过 Pi 共享事件总线或白名单工具返回元数据显式登记文件。[接入文档](docs/artifact-manifest.md)说明版本化 JSON 接口、登记示例、会话隔离、有效性检查与接入方职责。裁剪上下文不代表允许删除文件。
+`maxRequestImages` 与 `maxRequestImageBytes` 限制单次请求。投影后的请求超过任一上限时，从最老的图片开始转换为引用（永不裁掉最新一张），并按 `imageOffloadCountQuantum` / `imageOffloadByteQuantum` 的整档删除，避免一次超限后每轮重复触发。设为 `0` 表示不限制。以每张截图约 0.5 MiB 的 14 页文稿为例，`{ "maxRequestImages": 20, "maxRequestImageBytes": 10485760, "imageOffloadCountQuantum": 5, "imageOffloadByteQuantum": 2621440 }` 可把每次请求压到 10 MiB 以内，同时保留当前页可见。该上限在请求发出前生效；若带宽比前缀缓存更重要，可配合 `cacheAware: false` 使用。
+
+启用 `artifactManifest` 时配置独立的绝对文件管理根目录
 
 | 命令 | 效果 |
 |---|---|
@@ -71,7 +77,7 @@ pi -e ./src/index.ts
 
 ## 验证
 
-`npm run check` 通过类型检查及 68 项单元和 Pi SDK 集成测试，包括不安装第三方截图工具的纯原生工具测试。
+`npm run check` 通过类型检查及 75 项单元和 Pi SDK 集成测试，包括不安装第三方截图工具的纯原生工具测试与请求图片预算。
 
 ### 最新分组预览对比（0.6.0）
 

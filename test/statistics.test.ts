@@ -220,11 +220,27 @@ test("configuration validates display mode and enable flag", async t => {
     assert.throws(() => readTrimConfig(file), /exact tool names/);
   }
   for (const value of [true, "screen.png", [1], [""], [" screen.png"], ["~/screen.png"], ["@screen.png"], ["screen\n.png"], ["file:///tmp/screen.png"], ["screen\u00a0shot.png"]]) {
-    await writeFile(file, JSON.stringify({ replaceableReadPaths: value }));
-    assert.throws(() => readTrimConfig(file), /exact absolute or working-directory-relative paths/);
+    await writeFile(file, JSON.stringify({ replaceableReadDirs: value }));
+    assert.throws(() => readTrimConfig(file), /absolute or working-directory-relative directories/);
   }
-  await writeFile(file, '{"replaceableReadPaths":["preview/desktop.png","/tmp/mobile.png"]}');
-  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableReadPaths: ["preview/desktop.png", "/tmp/mobile.png"] });
+  await writeFile(file, '{"replaceableReadDirs":["preview/desktop","/tmp/mobile"]}');
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableReadDirs: ["preview/desktop", "/tmp/mobile"] });
+  await writeFile(file, '{"replaceableReadPaths":["preview/desktop.png"]}');
+  assert.throws(() => readTrimConfig(file), /replaceableReadPaths was removed/);
+  for (const value of [-1, 1.5, "10", true]) {
+    await writeFile(file, JSON.stringify({ maxRequestImages: value }));
+    assert.throws(() => readTrimConfig(file), /maxRequestImages must be a non-negative integer/);
+    await writeFile(file, JSON.stringify({ maxRequestImageBytes: value }));
+    assert.throws(() => readTrimConfig(file), /maxRequestImageBytes must be a non-negative integer/);
+  }
+  for (const value of [0, 1.5, "10"]) {
+    await writeFile(file, JSON.stringify({ imageOffloadCountQuantum: value }));
+    assert.throws(() => readTrimConfig(file), /imageOffloadCountQuantum must be a positive integer/);
+    await writeFile(file, JSON.stringify({ imageOffloadByteQuantum: value }));
+    assert.throws(() => readTrimConfig(file), /imageOffloadByteQuantum must be a positive integer/);
+  }
+  await writeFile(file, '{"maxRequestImages":20,"maxRequestImageBytes":10485760,"imageOffloadCountQuantum":4,"imageOffloadByteQuantum":2621440}');
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, maxRequestImages: 20, maxRequestImageBytes: 10485760, imageOffloadCountQuantum: 4, imageOffloadByteQuantum: 2621440 });
   await writeFile(file, '{"replaceableImageTools":["preview"]}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableImageTools: ["preview"] });
   await writeFile(file, '{"cacheAware":false,"compactionGuard":false,"cacheHorizonRequests":8,"maxDeferredBase64Bytes":0,"maxCumulativeDeferredBase64Bytes":0}');

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -7,7 +7,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { trackArtifacts } from "./artifact-manifest.ts";
 import { chooseProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
-import { findImage, indexSourceImages, projectImages, READ_PREVIEW_PATH_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
+import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
 import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
 export default function imageContext(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string } = {}): void {
@@ -36,7 +36,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       ids.set(block, id);
       return id;
     };
-    return { full: projectImages(messages, () => true, identify, undefined, config.replaceableImageTools, config.replaceableReadPaths), identify };
+    return { full: projectImages(messages, () => true, identify, undefined, config.replaceableImageTools, config.replaceableReadDirs), identify };
   };
 
   const forStats = (update: (stats: TrimStatistics) => void) => {
@@ -60,7 +60,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     resetCache();
     try {
       config = readTrimConfig(options.configPath ?? join(getAgentDir(), "image-context-trimmer.json"));
-      config.replaceableReadPaths = config.replaceableReadPaths.flatMap(path => resolvePreviewPath(ctx.cwd, path) ?? []);
+      config.replaceableReadDirs = config.replaceableReadDirs.map(dir => { const absolute = resolve(ctx.cwd, dir); return absolute.length > 1 ? absolute.replace(/[\\/]+$/, "") : absolute; });
     } catch {
       config = { ...defaultConfig };
       ctx.ui.notify("Invalid image-context-trimmer.json; using defaults.", "warning");
@@ -70,15 +70,16 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     if (!config.enabled || event.toolName !== "read" || event.isError || event.parentToolCallId ||
         !event.content.some(block => block.type === "image")) return;
     const path = resolvePreviewPath(ctx.cwd, event.input.path);
-    if (path && config.replaceableReadPaths.includes(path) && existsSync(path) &&
+    const dir = path ? matchPreviewDir(config.replaceableReadDirs, path) : undefined;
+    if (path && dir && existsSync(path) &&
         (event.details === undefined || (event.details !== null && typeof event.details === "object" && !Array.isArray(event.details)))) {
-      return { details: { ...event.details, [READ_PREVIEW_PATH_DETAIL]: path } };
+      return { details: { ...event.details, [READ_PREVIEW_DIR_DETAIL]: dir } };
     }
   });
   pi.on("before_agent_start", (event, ctx) => {
-    if (whyBypassed(ctx) || !config.replaceableReadPaths.length || !pi.getActiveTools().includes("read")) return;
+    if (whyBypassed(ctx) || !config.replaceableReadDirs.length || !pi.getActiveTools().includes("read")) return;
     return { systemPrompt: event.systemPrompt + "\n\nImage context trimmer: For disposable iterative previews only, use these configured file slots: " +
-      JSON.stringify(config.replaceableReadPaths) + ". Each path is a separate replaceable preview group. Reuse a slot only for the same view when earlier versions are no longer needed. Keep references, comparisons, and deliverables outside these slots; do not overwrite needed files." };
+      JSON.stringify(config.replaceableReadDirs) + ". Every image read from a file anywhere below one of these directories shares that directory's replaceable preview group; only the newest batch in a group stays visible. Use these directories only for throwaway iterations of the same view; keep references, comparisons, and deliverables outside them." };
   });
   const artifacts = trackArtifacts(pi, () => config.artifactManifest);
   pi.on("agent_start", () => { task ??= emptyStatistics(); });
@@ -187,11 +188,23 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     forceTrim = false;
     pending = snapshot;
     pendingDecision = decision;
-    const metrics = measureProjection(event.messages, projection);
+    const budgeted = applyImageBudget(projection.messages, () => true, identify, {
+      maxImages: config.maxRequestImages,
+      maxBytes: config.maxRequestImageBytes,
+      countQuantum: config.imageOffloadCountQuantum,
+      byteQuantum: config.imageOffloadByteQuantum,
+    });
+    const metrics = measureProjection(event.messages, {
+      messages: budgeted.messages,
+      omittedImages: projection.omittedImages + budgeted.budgetImages,
+      omittedBase64Bytes: projection.omittedBase64Bytes + budgeted.budgetBytes,
+      budgetImages: budgeted.budgetImages,
+      budgetBytes: budgeted.budgetBytes,
+    });
     forStats(stats => recordProjection(stats, metrics));
-    if (projection.omittedImages) {
-      artifacts.projected(event.messages, projection.messages);
-      return { messages: projection.messages };
+    if (projection.omittedImages || budgeted.budgetImages) {
+      artifacts.projected(event.messages, budgeted.messages);
+      return { messages: budgeted.messages };
     }
   });
 

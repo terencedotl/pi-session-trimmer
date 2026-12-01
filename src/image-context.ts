@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+﻿import { createHash } from "node:crypto";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 
 export const RECALL_TOOL = "recall_context_image";
 export const PREVIEW_GROUP_DETAIL = "imageContextTrimmerPreviewGroup";
-export const READ_PREVIEW_PATH_DETAIL = "imageContextTrimmerReadPreviewPath";
+export const READ_PREVIEW_DIR_DETAIL = "imageContextTrimmerReadPreviewDir";
 
 export function isPreviewPath(path: unknown): path is string {
   return typeof path === "string" && path.length > 0 && path === path.trim() &&
@@ -16,12 +16,33 @@ export function resolvePreviewPath(cwd: string, path: unknown): string | undefin
   return isPreviewPath(path) ? resolve(cwd, path) : undefined;
 }
 
-function previewGroup(message: AgentMessage, tools: readonly string[], readPaths: readonly string[]): string | undefined {
+/** Windows compares case-insensitively; every other platform compares exact code units. */
+function fold(path: string): string {
+  return process.platform === "win32" ? path.toLowerCase() : path;
+}
+
+/** Whether `path` is a file anywhere below `dir`; false for the directory itself and for `/a/bc` vs `/a/b`. */
+export function isWithinDir(dir: string, path: string): boolean {
+  const rel = relative(fold(dir), fold(path));
+  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/** The most specific configured directory containing `path`, if any. */
+export function matchPreviewDir(dirs: readonly string[], path: string): string | undefined {
+  let matched: string | undefined;
+  for (const dir of dirs) {
+    if (!isWithinDir(dir, path)) continue;
+    if (matched === undefined || dir.length > matched.length) matched = dir;
+  }
+  return matched;
+}
+
+function previewGroup(message: AgentMessage, tools: readonly string[], readDirs: readonly string[]): string | undefined {
   if (message.role !== "toolResult" || message.isError || message.toolName === RECALL_TOOL) return undefined;
   const details = message.details as Record<string, unknown> | undefined;
   if (message.toolName === "read") {
-    const path = details?.[READ_PREVIEW_PATH_DETAIL];
-    return typeof path === "string" && readPaths.includes(path) ? JSON.stringify(["read", path]) : undefined;
+    const dir = details?.[READ_PREVIEW_DIR_DETAIL];
+    return typeof dir === "string" && readDirs.includes(dir) ? JSON.stringify(["read-dir", dir]) : undefined;
   }
   if (!tools.includes(message.toolName)) return undefined;
   const group = details?.[PREVIEW_GROUP_DETAIL];
@@ -82,15 +103,15 @@ export function indexSourceImages(messages: readonly AgentMessage[]) {
   };
 }
 
-function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, tools: readonly string[], readPaths: readonly string[]) {
-  if (!tools.length && !readPaths.length) return () => false;
+function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, tools: readonly string[], readDirs: readonly string[]) {
+  if (!tools.length && !readDirs.length) return () => false;
   const latest = new Map<string, { generation: number; ids: Set<string> }>();
   const generations = new Map<number, { generation: number; group: string }>();
   let generation = 0;
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
     if (message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")) generation++;
-    const group = previewGroup(message, tools, readPaths);
+    const group = previewGroup(message, tools, readDirs);
     if (group === undefined) continue;
     const ids = (imageBlocks(message) ?? []).flatMap(block => block.type === "image" ? identify(block) ?? [] : []);
     if (!ids.length) continue;
@@ -107,7 +128,7 @@ function retiredPreviews(messages: AgentMessage[], start: number, identify: (ima
   };
 }
 
-export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = [], replaceableReadPaths: readonly string[] = []) {
+export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = [], replaceableReadDirs: readonly string[] = []) {
   let completedThrough = -1;
   let pendingStop = -1;
   // Tool calls do not prove the model has finished using the visual evidence.
@@ -124,7 +145,7 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
   const result = messages.slice();
   const includedImages = new Set<string>();
   const activeImages = new Set<string>();
-  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, replaceableImageTools, replaceableReadPaths);
+  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, replaceableImageTools, replaceableReadDirs);
   for (let i = completedThrough + 1; i < messages.length; i++) {
     for (const block of imageBlocks(messages[i]) ?? []) {
       if (block.type === "image") {
@@ -164,4 +185,73 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
     }
   }
   return { messages: result, omittedImages, omittedBase64Bytes };
+}
+
+export interface RequestImageBudget {
+  /** Maximum retained images per request; undefined or 0 disables the count bound. */
+  maxImages?: number;
+  /** Maximum retained base64 bytes per request; undefined or 0 disables the byte bound. */
+  maxBytes?: number;
+  /** Remove whole count steps so one excess does not re-trigger on every request. */
+  countQuantum?: number;
+  /** Remove whole byte steps for the same reason. */
+  byteQuantum?: number;
+}
+
+/** How many leading (oldest) occurrences one request must drop to fit both bounds. */
+export function imageBudgetPrefix(lengths: readonly number[], budget: RequestImageBudget): number {
+  const maxImages = budget.maxImages && budget.maxImages > 0 ? budget.maxImages : undefined;
+  const maxBytes = budget.maxBytes && budget.maxBytes > 0 ? budget.maxBytes : undefined;
+  if (maxImages === undefined && maxBytes === undefined) return 0;
+  const total = lengths.reduce((sum, bytes) => sum + bytes, 0);
+  const excessCount = maxImages === undefined ? 0 : Math.max(0, lengths.length - maxImages);
+  const excessBytes = maxBytes === undefined ? 0 : Math.max(0, total - maxBytes);
+  if (!excessCount && !excessBytes) return 0;
+  const countStep = budget.countQuantum && budget.countQuantum > 0 ? budget.countQuantum : 1;
+  const byteStep = budget.byteQuantum && budget.byteQuantum > 0 ? budget.byteQuantum : 1;
+  const needCount = Math.ceil(excessCount / countStep) * countStep;
+  const needBytes = Math.ceil(excessBytes / byteStep) * byteStep;
+  let count = 0;
+  let removed = 0;
+  for (const bytes of lengths) {
+    if (count >= needCount && removed >= needBytes) break;
+    removed += bytes;
+    count += 1;
+  }
+  return count;
+}
+
+/** Replace the oldest retained images until the request fits its configured bounds. */
+export function applyImageBudget(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined, budget: RequestImageBudget) {
+  const positions: { i: number; j: number; bytes: number }[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const blocks = imageBlocks(messages[i]);
+    if (!blocks) continue;
+    for (let j = 0; j < blocks.length; j += 1) {
+      const block = blocks[j];
+      if (block.type === "image") positions.push({ i, j, bytes: block.data.length });
+    }
+  }
+  // Never strip the last image: a request that carries images keeps its newest evidence.
+  const drop = Math.min(imageBudgetPrefix(positions.map(position => position.bytes), budget), Math.max(0, positions.length - 1));
+  if (drop <= 0) return { messages, budgetImages: 0, budgetBytes: 0 };
+  const result = messages.slice();
+  let budgetImages = 0;
+  let budgetBytes = 0;
+  for (const position of positions.slice(0, drop)) {
+    const blocks = imageBlocks(result[position.i]);
+    if (!blocks) continue;
+    const block = blocks[position.j];
+    if (!block || block.type !== "image") continue;
+    const id = identify(block);
+    if (!id || !recoverable(id)) continue;
+    const text = `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
+    if (block.data.length <= text.length) continue;
+    const content = blocks.slice();
+    content[position.j] = { type: "text", text };
+    result[position.i] = { ...result[position.i], content } as unknown as AgentMessage;
+    budgetImages += 1;
+    budgetBytes += block.data.length;
+  }
+  return { messages: result, budgetImages, budgetBytes };
 }

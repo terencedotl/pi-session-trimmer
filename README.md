@@ -26,7 +26,7 @@ Requires Pi with `context_with_system` (tested with 1.6.0). Supports vision-capa
 ## What it does
 
 - **Preserve evidence:** keep distinct active-task images by default; deduplicate exact copies and replace eligible completed-task images with SHA-256 references. `recall_context_image` can restore the original from the current session branch.
-- **Optional preview retention:** group disposable previews by exact native `read` file slots or configured tool outputs. Only a newer batch in the same group can make an earlier processed preview eligible for trimming; separate groups, user attachments, independent images, and explicit recalls remain visible.
+- **Optional preview retention:** group disposable previews by native `read` directories or configured tool outputs. Only a newer batch in the same group can make an earlier processed preview eligible for trimming; separate groups, user attachments, independent images, and explicit recalls remain visible.
 - **Protect cache:** compare ordered content-block prefixes and estimated cache-rebuild costs with future read savings. Trim economical historical suffixes rather than rewriting every image at once, including when projected pricing tiers differ. Inspired by [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/097fad0105181dd93003eb4948a0d649a550bfe2/src/sol-pi/extensions/online-context-compact/economics.ts).
 - **Bound traffic:** enforce per-request and cumulative deferred-Base64 budgets; context-window pressure overrides deferral.
 - **Optional artifact manifest:** register managed image and non-image files, then publish a per-session JSON manifest with `archive`, `delete`, or `upload` intents after each settled run. Any integrating program can read it; the extension never performs file disposition. See the [artifact manifest integration reference](docs/artifact-manifest.md).
@@ -48,18 +48,24 @@ Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent
   "maxCumulativeDeferredBase64Bytes": 4194304,
   "compactionGuard": true,
   "replaceableImageTools": [],
-  "replaceableReadPaths": [],
+  "replaceableReadDirs": [],
+  "maxRequestImages": 0,
+  "maxRequestImageBytes": 0,
+  "imageOffloadCountQuantum": 5,
+  "imageOffloadByteQuantum": 2621440,
   "artifactManifest": false
 }
 ```
 
 `cacheAware: false` or a zero byte budget gives bandwidth-first trimming. The assumed horizon is not a forecast. The cumulative budget resets after eligible history is fully trimmed or the cache/session context changes; the statistics remain cumulative. SDK hosts may override `configPath`.
 
-For native tools, set `replaceableReadPaths` to exact disposable preview file slots, for example `["previews/desktop.png", "previews/mobile.png"]`. Paths are absolute or relative to the session working directory; each path is a separate group. Use Bash to generate the preview and Pi’s native `read` to view it. Trimmer adds guidance for enabled, configured slots, but never creates, moves, overwrites, or deletes preview files. Use these slots only for replaceable iterations of the same view; keep references, before/after comparisons, independent pages and deliverables elsewhere. The original session image remains recallable even if the physical preview file changes. Unknown paths, failed reads, nested reads, and unsupported path aliases (such as `~`, `@` and file URLs) are not grouped. This integration is verified with Pi's local read implementation.
+Set `replaceableReadDirs` to the directories that only hold throwaway previews, for example `["/tmp/shots"]`. Every image read from a file anywhere below one of these directories shares that directory's replaceable preview group: after a successful response and a newer preview from the same directory, earlier previews become SHA-256 references. Paths are absolute or relative to the session working directory, and the most specific configured directory wins when they nest. Trimmer adds guidance for enabled directories but never creates, moves, overwrites, or deletes preview files. Keep references, before/after comparisons, independent pages and deliverables outside these directories; a file written into a configured directory is treated as replaceable even if it is needed later. Failed reads, nested reads and unsupported path aliases (`~`, `@` and file URLs) are not grouped. Verified with Pi's local read implementation.
 
-For direct-image tools, set `replaceableImageTools` to exact names, such as `["capture_preview"]`. Each selected tool has one default preview group. A tool may also return `details: { imageContextTrimmerPreviewGroup: "desktop" }` with its image result; use a stable, nonempty group string to keep independent views separate. Groups are scoped to the tool, not shared with native-read path groups. Generic `read` is never eligible through the tool-name list; migrate broad `read` entries to explicit file slots. Leave both lists empty to preserve distinct active images. Pending, failed, and parallel batches are protected, and existing cache and bandwidth decisions still apply.
+Groups are scoped to the tool and never merge with native-read directory groups.
 
-Enable `artifactManifest` with dedicated absolute root and manifest directory paths, and explicitly register the managed files through a shared Pi event bus or allowlisted tool result metadata. See the [integration reference](docs/artifact-manifest.md) for the versioned JSON contract, registration examples, session isolation, readiness checks and consumer responsibilities. Context trimming is not permission to remove a file.
+`maxRequestImages` and `maxRequestImageBytes` cap a single request. When the projected request exceeds either bound, the oldest retained occurrences become references — never the newest image — in whole `imageOffloadCountQuantum` / `imageOffloadByteQuantum` steps, so one excess does not re-trigger on every request. `0` disables a bound. For a 14-page deck at roughly 0.5 MiB per screenshot, `{ "maxRequestImages": 20, "maxRequestImageBytes": 10485760, "imageOffloadCountQuantum": 5, "imageOffloadByteQuantum": 2621440 }` keeps each request below 10 MiB while the current page stays visible. This bound is enforced before the request is sent; combine it with `cacheAware: false` when bandwidth matters more than prefix-cache reuse.
+
+Enable `artifactManifest` with dedicated absolute root
 
 | Command | Effect |
 |---|---|
@@ -71,7 +77,7 @@ Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, imag
 
 ## Validation
 
-`npm run check` passes type checking and 68 unit and Pi SDK integration tests, including a native-only run without a third-party screenshot tool.
+`npm run check` passes type checking and 75 unit and Pi SDK integration tests, including a native-only run without a third-party screenshot tool and the request image budget.
 
 ### Latest grouped-preview comparison (0.6.0)
 
