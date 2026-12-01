@@ -108,6 +108,12 @@ test("real Pi SDK: explicit registration, trimmed preview, upload and unchanged 
   assert(!requests.at(-1)!.includes(images[0].data));
   assert(requests.at(-1)!.includes(images[1].data));
   for (const [name, file] of Object.entries(files)) assert.equal(sha(await readFile(join(cwd, name))), file.sha256);
+  for (const [name, bytes] of Object.entries(external)) {
+    assert.deepEqual(await readFile(join(cwd, name)), name === "changed.txt" ? Buffer.from("new") : bytes);
+  }
+  for (const [index, image] of images.entries()) {
+    assert.deepEqual(await readFile(join(cwd, `preview-${index + 1}.png`)), Buffer.from(image.data, "base64"));
+  }
   assert.deepEqual(await readdir(directory), [sessionId + ".json"]);
   assert.deepEqual(errors, []);
   const persisted = SessionManager.open(manager.getSessionFile()!);
