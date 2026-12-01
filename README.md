@@ -105,4 +105,8 @@ All registered files remained byte-identical. The cold-cache run identifies 181,
 
 Base64 and JSON are serialized request measurements, not network captures. The fixed workflow does not measure real-model accuracy, actual provider cache behavior, cost or latency. Image recall still uses the original session image blocks.
 
+## Contributing
+
+See the [contribution guide](CONTRIBUTING.md) for local development, testing, and submitting pull requests.
+
 [MIT](LICENSE).
