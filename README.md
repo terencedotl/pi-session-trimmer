@@ -6,7 +6,7 @@ Reduce repeated Base64 image uploads in Pi without discarding active visual evid
 
 ## Installation
 
-Package version: `0.5.1`.
+Package version: `0.6.0`.
 
 ```sh
 pi install npm:pi-image-context-trimmer
@@ -26,7 +26,7 @@ Requires Pi with `context_with_system` (tested with 1.6.0). Supports vision-capa
 ## What it does
 
 - **Preserve evidence:** keep distinct active-task images by default; deduplicate exact copies and replace eligible completed-task images with SHA-256 references. `recall_context_image` can restore the original from the current session branch.
-- **Optional preview retention:** explicitly select tools that produce replaceable intermediate previews. After a successful model response and a newer image batch from the same tool, earlier previews become eligible references. User attachments, the latest batch, independent tools, and explicit recalls remain visible during the task.
+- **Optional preview retention:** group disposable previews by exact native `read` file slots or configured tool outputs. Only a newer batch in the same group can make an earlier processed preview eligible for trimming; separate groups, user attachments, independent images, and explicit recalls remain visible.
 - **Protect cache:** compare ordered content-block prefixes and estimated cache-rebuild costs with future read savings. Trim economical historical suffixes rather than rewriting every image at once, including when projected pricing tiers differ. Inspired by [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/097fad0105181dd93003eb4948a0d649a550bfe2/src/sol-pi/extensions/online-context-compact/economics.ts).
 - **Bound traffic:** enforce per-request and cumulative deferred-Base64 budgets; context-window pressure overrides deferral.
 - **Optional artifact manifest:** register managed image and non-image files, then publish a per-session JSON manifest with `archive`, `delete`, or `upload` intents after each settled run. Any integrating program can read it; the extension never performs file disposition. See the [artifact manifest integration reference](docs/artifact-manifest.md).
@@ -48,13 +48,16 @@ Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent
   "maxCumulativeDeferredBase64Bytes": 4194304,
   "compactionGuard": true,
   "replaceableImageTools": [],
+  "replaceableReadPaths": [],
   "artifactManifest": false
 }
 ```
 
 `cacheAware: false` or a zero byte budget gives bandwidth-first trimming. The assumed horizon is not a forecast. The cumulative budget resets after eligible history is fully trimmed or the cache/session context changes; the statistics remain cumulative. SDK hosts may override `configPath`.
 
-Set `replaceableImageTools` to the exact names of tools whose successive visual outputs are replaceable previews, for example `["preview"]` if your host has a tool with that name. Leave the list empty for the original active-image retention behavior. Do not select tools that read independent documents, pages, or images needed simultaneously for comparison. Neither timestamps nor matching tool names prove semantic redundancy; reviewing an earlier preview may require a recall. Pending, failed, and parallel tool batches are protected, and existing cache and bandwidth decisions still apply.
+For native tools, set `replaceableReadPaths` to exact disposable preview file slots, for example `["previews/desktop.png", "previews/mobile.png"]`. Paths are absolute or relative to the session working directory; each path is a separate group. Use Bash to generate the preview and Pi’s native `read` to view it. Trimmer adds guidance for enabled, configured slots, but never creates, moves, overwrites, or deletes preview files. Use these slots only for replaceable iterations of the same view; keep references, before/after comparisons, independent pages and deliverables elsewhere. The original session image remains recallable even if the physical preview file changes. Unknown paths, failed reads, nested reads, and unsupported path aliases (such as `~`, `@` and file URLs) are not grouped. This integration is verified with Pi's local read implementation.
+
+For direct-image tools, set `replaceableImageTools` to exact names, such as `["capture_preview"]`. Each selected tool has one default preview group. A tool may also return `details: { imageContextTrimmerPreviewGroup: "desktop" }` with its image result; use a stable, nonempty group string to keep independent views separate. Groups are scoped to the tool, not shared with native-read path groups. Generic `read` is never eligible through the tool-name list; migrate broad `read` entries to explicit file slots. Leave both lists empty to preserve distinct active images. Pending, failed, and parallel batches are protected, and existing cache and bandwidth decisions still apply.
 
 Enable `artifactManifest` with dedicated absolute root and manifest directory paths, and explicitly register the managed files through a shared Pi event bus or allowlisted tool result metadata. See the [integration reference](docs/artifact-manifest.md) for the versioned JSON contract, registration examples, session isolation, readiness checks and consumer responsibilities. Context trimming is not permission to remove a file.
 
@@ -68,42 +71,49 @@ Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, imag
 
 ## Validation
 
-`npm run check` passes type checking and 64 unit and Pi SDK integration tests.
+`npm run check` passes type checking and 68 unit and Pi SDK integration tests, including a native-only run without a third-party screenshot tool.
 
-### Latest development-workflow comparison (0.5.1)
+### Latest grouped-preview comparison (0.6.0)
 
-2026-12-01 · Pi 1.6.0, stateless OpenAI-compatible HTTP/SSE, deterministic local mock model. Each arm executes the same staged frontend edits and checks with the same five reference images and nine browser-rendered tool images. All six trials (three arms, cold and simulated warm cache) complete 19 model requests and 23/23 browser checks. Both plugin versions enable only the replaceable preview tool; 0.5.1 also registers every managed image file with the manifest enabled. The warm condition models prefix-cache usage, not actual provider billing or a model's visual understanding.
+2026-12-01 · Pi 1.6.0 · stateless OpenAI-compatible HTTP/SSE, deterministic local mock model. Each arm runs the same 15-request native Bash copy/read and custom grouped-image workflow using 11 distinct frozen Chromium-rendered PNGs. The preceding release leaves the multipurpose image tool unconfigured to preserve independent evidence; 0.6.0 uses two native-read slots and explicit tool groups. Both use default cache economics. All six trials retain all 11 original session images and pass **71/71 required-image presence checks** in actual serialized requests; cold and simulated warm cache are separate conditions.
 
-![Latest development-workflow benchmark: no extension, 0.5.0, and 0.5.1; identical request behavior and measured artifact intents](assets/benchmark-comparison.svg)
+![Grouped preview benchmark: no extension, 0.5.0, and 0.6.0](assets/benchmark-comparison.svg)
 
-| Cache condition | Metric | No extension | 0.5.0 | 0.5.1 |
+| Cache condition | Metric | No extension | 0.5.0 | 0.6.0 |
 |---|---|---:|---:|---:|
+| Cold | Cumulative Base64 bytes | 6,473,364 | 6,473,364 | 5,384,916 |
+| Cold | Serialized request bytes | 6,598,084 | 6,606,394 | 5,525,143 |
+| Cold | Image blocks | 85 | 85 | 71 |
+| Simulated warm | Cumulative Base64 bytes | 6,473,364 | 6,473,364 | 6,473,364 |
+| Simulated warm | Serialized request bytes | 6,598,084 | 6,606,394 | 6,614,059 |
+| Simulated warm | Image blocks | 85 | 85 | 85 |
+
+Cold-cache Base64 traffic is **16.81% lower** than the preceding release, with required images preserved. In the simulated warm-cache run, the default cache policy defers all newly eligible replacements; Base64 is unchanged and the prompt guidance adds a small JSON overhead. These are serialized request measurements, not network captures, real-model visual accuracy, provider cache behavior, or billing. Physical files are not removed by the extension.
+
+### Artifact manifest and dedicated preview compatibility
+
+A second fixed workflow uses the same staged frontend edits, five reference images, and nine browser-rendered tool images in all three arms. Each trial completes 19 requests, passes 23/23 browser checks and retains 14 physical files totaling 764,180 bytes. Both plugin versions enable the dedicated preview tool; 0.6.0 also enables explicit artifact registration. Request volume is unchanged from 0.5.0.
+
+| Cache condition | Metric | No extension | 0.5.0 | 0.6.0 |
+|---|---:|---:|---:|---:|
 | Cold | Cumulative Base64 bytes | 12,404,496 | 9,744,424 | 9,744,424 |
 | Cold | Serialized request bytes | 12,642,091 | 9,991,777 | 9,991,777 |
 | Cold | Image blocks | 176 | 144 | 144 |
-| Cold | Pi session JSONL bytes | 1,050,617 | 1,051,308 | 1,059,879 |
 | Simulated warm | Cumulative Base64 bytes | 12,404,496 | 11,632,948 | 11,632,948 |
 | Simulated warm | Serialized request bytes | 12,642,091 | 11,880,853 | 11,880,853 |
 | Simulated warm | Image blocks | 176 | 167 | 167 |
-| Simulated warm | Pi session JSONL bytes | 1,050,920 | 1,051,535 | 1,060,106 |
 
-0.5.1 matches 0.5.0 on every measured request-volume metric: cumulative Base64 is **21.44%** lower than no extension in the cold condition and **6.22%** lower in the simulated warm condition. The new version adds file disposition metadata, not a new image trimming policy.
-
-### Managed local files
-
-All arms retain the same 14 physical files totaling 764,180 bytes. Only 0.5.1 produces the following measured manifest intents:
+The manifest reports the following intents for 0.6.0; the other two arms do not produce a manifest.
 
 | File intent / storage | Cold | Simulated warm |
 |---|---:|---:|
-| `archive` (retain) | 6 files / 332,384 B | 9 files / 513,806 B |
-| `delete` (candidate for reclamation) | 3 files / 181,422 B | 0 files / 0 B |
-| `upload` (requested export) | 5 files / 250,374 B | 5 files / 250,374 B |
+| `archive` | 6 files / 332,384 B | 9 files / 513,806 B |
+| `delete` | 3 files / 181,422 B | 0 files / 0 B |
+| `upload` | 5 files / 250,374 B | 5 files / 250,374 B |
 | Manifest file | 5,048 B | 5,039 B |
-| Append-only registration and confirmation metadata | 8,571 B | 8,571 B |
+| Registration metadata | 8,571 B | 8,571 B |
 
-All registered files remained byte-identical. The cold-cache run identifies 181,422 bytes of explicitly disposable previews; simulated cache deferral retains those previews. Upload intent is separate from deletion permission. **Actual local bytes reclaimed: zero.** No extension or 0.5.0 manifest exists in the baseline arms. A separate consumer must verify and act; sandbox snapshot size and external upload performance have not been measured.
-
-Base64 and JSON are serialized request measurements, not network captures. The fixed workflow does not measure real-model accuracy, actual provider cache behavior, cost or latency. Image recall still uses the original session image blocks.
+All files remain byte-identical. Actual local bytes reclaimed: **zero**. The manifest identifies candidates and requests; an integrating program must validate and perform any file actions. These are local deterministic checks, not actual provider billing, visual-model accuracy, sandbox snapshot savings, or upload performance.
 
 ## Contributing
 

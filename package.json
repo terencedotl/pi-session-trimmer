@@ -1,6 +1,6 @@
 {
   "name": "pi-image-context-trimmer",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "description": "Reduce repeated image uploads in stateless Pi conversations.",
   "engines": {
@@ -52,7 +52,8 @@
     "src",
     "README_zh.md",
     "assets/benchmark-comparison.svg",
-    "docs/artifact-manifest.md"
+    "docs/artifact-manifest.md",
+    "CONTRIBUTING.md"
   ],
   "publishConfig": {
     "access": "public",

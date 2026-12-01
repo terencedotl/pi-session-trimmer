@@ -1,6 +1,6 @@
 # Artifact manifest integration
 
-Version 0.5.1 introduces an opt-in, file-based interface for programs integrating with Pi. A manifest describes the current session's intent for registered files, including images and other intermediate artifacts. It does not execute any file disposition. A standalone program, a Pi SDK application, or a sandbox integration can consume the same JSON; no HTTP service or sandbox is required.
+Version 0.6.0 introduces an opt-in, file-based interface for programs integrating with Pi. A manifest describes the current session's intent for registered files, including images and other intermediate artifacts. It does not execute any file disposition. A standalone program, a Pi SDK application, or a sandbox integration can consume the same JSON; no HTTP service or sandbox is required.
 
 ## Enable
 
