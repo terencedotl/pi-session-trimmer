@@ -219,7 +219,7 @@ test("configuration validates display mode and enable flag", async t => {
     await writeFile(file, JSON.stringify({ replaceableImageTools: value }));
     assert.throws(() => readTrimConfig(file), /exact tool names/);
   }
-  for (const value of [true, "screen.png", [1], [""], [" screen.png"], ["~/screen.png"], ["@screen.png"], ["screen\n.png"]]) {
+  for (const value of [true, "screen.png", [1], [""], [" screen.png"], ["~/screen.png"], ["@screen.png"], ["screen\n.png"], ["file:///tmp/screen.png"], ["screen\u00a0shot.png"]]) {
     await writeFile(file, JSON.stringify({ replaceableReadPaths: value }));
     assert.throws(() => readTrimConfig(file), /exact absolute or working-directory-relative paths/);
   }

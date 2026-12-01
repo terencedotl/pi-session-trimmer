@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -69,7 +70,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     if (!config.enabled || event.toolName !== "read" || event.isError || event.parentToolCallId ||
         !event.content.some(block => block.type === "image")) return;
     const path = resolvePreviewPath(ctx.cwd, event.input.path);
-    if (path && config.replaceableReadPaths.includes(path) &&
+    if (path && config.replaceableReadPaths.includes(path) && existsSync(path) &&
         (event.details === undefined || (event.details !== null && typeof event.details === "object" && !Array.isArray(event.details)))) {
       return { details: { ...event.details, [READ_PREVIEW_PATH_DETAIL]: path } };
     }

@@ -16,3 +16,11 @@ test("actual Pi SDK native bash/read and grouped custom tool results preserve in
   assert.equal(baseline.requests.at(-1)!.visible.length, 11);
   console.log("Native read workflow:", JSON.stringify({ baseline: baseline.summary, candidate: candidate.summary }));
 });
+
+test("native tools alone support preview replacement without a screenshot extension", async () => {
+  const result = await runPreviewWorkflow(imageContext, { cacheAware: false, replaceableReadPaths: ["desktop.png", "mobile.png"] },
+    await previewFixtures(), "cold", true, true);
+  assert.equal(result.summary.nativeReadMarkers, 4);
+  assert.equal(result.summary.originals, 7);
+  assert.equal(result.requests.at(-1)!.visible.length, 5);
+});

@@ -17,7 +17,7 @@ export async function previewFixtures(): Promise<ImageContent[]> {
   })));
 }
 
-export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false) {
+export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false, nativeOnly = false) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-preview-groups-"));
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
@@ -35,7 +35,8 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
     copy(6, "desktop.png"), read("./desktop.png", 6, "read:desktop"),
     capture(7, "desktop"), read(input(8), 8),
     copy(9, "mobile.png"), read("mobile.png", 9, "read:mobile"), capture(10, "mobile"),
-  ];
+  ].filter(step => !nativeOnly || step.name !== "capture_preview");
+  const originalIndices = [0, ...steps.flatMap(step => step.image === undefined ? [] : [step.image])];
   const required = new Set([0]);
   const latest = new Map<string, number>();
   const requests: { jsonBytes: number; base64Bytes: number; blocks: number; visible: number[]; required: number[]; cacheRead: number }[] = [];
@@ -83,9 +84,9 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: "off" });
   const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true, extensionFactories: [
     pi => pi.registerProvider(model.provider, { baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture", models: [model] }),
-    pi => pi.registerTool({ name: "capture_preview", label: "Capture preview", description: "Return a preview image in the specified view group.", parameters: Type.Object({ n: Type.Integer(), group: Type.String() }), async execute(_id, args) {
+    ...(!nativeOnly ? [(pi: ExtensionAPI) => pi.registerTool({ name: "capture_preview", label: "Capture preview", description: "Return a preview image in the specified view group.", parameters: Type.Object({ n: Type.Integer(), group: Type.String() }), async execute(_id, args) {
       return { content: [images[args.n]], details: { [PREVIEW_GROUP_DETAIL]: args.group } };
-    } }),
+    } })] : []),
     ...(extension ? [(pi: ExtensionAPI) => extension(pi, { configPath })] : []),
   ] });
   try {
@@ -105,14 +106,17 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
       assert.equal(results.length, steps.length);
       assert(results.every(result => !result.isError));
       const imageResults = results.flatMap(result => result.content.filter(block => block.type === "image"));
-      assert.equal(imageResults.length, 10);
+      assert.equal(imageResults.length, originalIndices.length - 1);
       assert.deepEqual(imageResults.map(block => block.data), steps.flatMap(step => step.image === undefined ? [] : [images[step.image].data]));
       const markers = results.filter(result => result.toolName === "read" && (result.details as Record<string, unknown> | undefined)?.[READ_PREVIEW_PATH_DETAIL]);
       if (strict) assert.equal(markers.length, 4);
       const persisted = await readFile(manager.getSessionFile()!, "utf8");
-      for (const image of images) assert(persisted.includes(image.data), "Original image missing from session JSONL");
+      for (const n of originalIndices) assert(persisted.includes(images[n].data), "Original image missing from session JSONL");
+      const reloaded = SessionManager.open(manager.getSessionFile()!);
+      const loadedResults = reloaded.getBranch().flatMap(entry => entry.type === "message" && entry.message.role === "toolResult" ? [entry.message] : []);
+      assert.deepEqual(loadedResults.map(result => result.details), results.map(result => result.details));
       const sum = (key: "jsonBytes" | "base64Bytes" | "blocks" | "cacheRead") => requests.reduce((n, request) => n + request[key], 0);
-      return { requests, summary: { requests: requests.length, jsonBytes: sum("jsonBytes"), base64Bytes: sum("base64Bytes"), blocks: sum("blocks"), cacheRead: sum("cacheRead"), requiredImages: requests.reduce((n, request) => n + request.required.length, 0), originals: images.length, nativeReadMarkers: markers.length } };
+      return { requests, summary: { requests: requests.length, jsonBytes: sum("jsonBytes"), base64Bytes: sum("base64Bytes"), blocks: sum("blocks"), cacheRead: sum("cacheRead"), requiredImages: requests.reduce((n, request) => n + request.required.length, 0), originals: originalIndices.length, nativeReadMarkers: markers.length } };
     } finally { session.dispose(); await runtime.settleCredentialWrites(); }
   } finally {
     server.closeAllConnections();

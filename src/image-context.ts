@@ -9,7 +9,7 @@ export const READ_PREVIEW_PATH_DETAIL = "imageContextTrimmerReadPreviewPath";
 
 export function isPreviewPath(path: unknown): path is string {
   return typeof path === "string" && path.length > 0 && path === path.trim() &&
-    !/^[~@]|[\x00-\x1f\x7f]/.test(path);
+    !/^[~@]|^file:\/\/|[\x00-\x1f\x7f\u00a0\u2000-\u200a\u202f\u205f\u3000]/.test(path);
 }
 
 export function resolvePreviewPath(cwd: string, path: unknown): string | undefined {
