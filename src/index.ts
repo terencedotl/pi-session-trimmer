@@ -179,7 +179,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     }
   });
 
-  pi.registerCommand("image-context-trimmer", {
+  pi.registerCommand("trimmer", {
     description: "Image history optimization: status, on, off, display summary/off",
     async handler(args, ctx) {
       const action = args.trim() || "status";
@@ -193,7 +193,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       } else if (action === "status") {
         appendStats("session", session, { bypass: whyBypassed(ctx) });
       } else {
-        ctx.ui.notify("Usage: /image-context-trimmer [status|on|off|display summary|display off]", "warning");
+        ctx.ui.notify("Usage: /trimmer [status|on|off|display summary|display off]", "warning");
       }
     },
   });

@@ -60,9 +60,9 @@ Enable `artifactManifest` with dedicated absolute root and manifest directory pa
 
 | Command | Effect |
 |---|---|
-| `/image-context-trimmer status` | Show cumulative statistics since load. |
-| `/image-context-trimmer on` / `off` | Enable/disable trimming. |
-| `/image-context-trimmer display summary` / `display off` | Enable/disable automatic task cards. |
+| `/trimmer status` | Show cumulative statistics since load. |
+| `/trimmer on` / `off` | Enable/disable trimming. |
+| `/trimmer display summary` / `display off` | Enable/disable automatic task cards. |
 
 Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, image recalls, reported token usage/cache-read ratio, estimated break-even, deferred bytes, and compactions. Cards never enter the model context. Commands apply to the loaded session; they do not edit the config file.
 

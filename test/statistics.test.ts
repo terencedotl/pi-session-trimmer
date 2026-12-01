@@ -127,7 +127,7 @@ test("settled tasks render durable cards, report recalls and token usage without
   assert.equal(stats.successfulRecalls, 1);
   assert.equal(stats.reportedTokens, 20);
   assert.equal(entries()[0].data.stats.omittedImages, 0, "earlier card is a snapshot");
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert.equal(bodies.length, 3, "manual status does not call the model");
   const summary = entries().at(-1)!.data;
   assert.equal(summary.scope, "session");
@@ -165,14 +165,14 @@ test("configuration and display commands control cards independently of trimming
   await session.prompt("Continue");
   assert.equal(entries().length, 0);
   assert.deepEqual(bodies.map(imageCount), [1, 0]);
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert.equal(entries().length, 1);
   assert.equal(entries()[0].data.stats.omittedImages, 1);
-  await session.prompt("/image-context-trimmer display summary");
+  await session.prompt("/trimmer display summary");
   await session.prompt("One more question");
   assert.equal(entries().length, 2);
   assert.equal(entries()[1].data.scope, "task");
-  await session.prompt("/image-context-trimmer display off");
+  await session.prompt("/trimmer display off");
   await session.prompt("Finish");
   assert.equal(entries().length, 2);
   assert.deepEqual(bodies.map(imageCount), [1, 0, 0, 0]);
@@ -189,7 +189,7 @@ test("disabled trimming emits an explanatory card only when images are relevant"
   assert.deepEqual(bodies.map(imageCount), [0, 1, 1]);
   assert.equal(entries()[1].data.stats.bypassReasons.disabled, 1);
   assert.equal(entries()[1].data.stats.omittedImages, 0);
-  await session.prompt("/image-context-trimmer on");
+  await session.prompt("/trimmer on");
   await session.prompt("Continue");
   assert.equal(imageCount(bodies.at(-1)!), 0);
   assert.equal(entries()[2].data.stats.omittedImages, 1);
@@ -325,7 +325,7 @@ test("cumulative bandwidth budget counts issued deferred projections, forces a t
   const preview = await session.agent.transformContext?.(session.messages);
   assert(preview);
   assert.equal(bodies.length, 3, "a projection preview does not send a provider request");
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert.equal(bodies.length, 3, "status must not consume the bandwidth budget");
   assert.equal(entries().at(-1)!.data.stats.deferredBase64Bytes, image.data.length);
   await session.prompt("Text-only follow-up two");
@@ -334,14 +334,14 @@ test("cumulative bandwidth budget counts issued deferred projections, forces a t
   assert.deepEqual(bodies.map(imageCount), [1, 1, 1, 1, 0]);
   assert.equal(entries().at(-1)!.data.stats.lastCacheDecision?.reason, "cumulative bandwidth limit");
   assert.equal(entries().at(-1)!.data.stats.cumulativeBandwidthForces, 1);
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert.equal(entries().at(-1)!.data.stats.deferredBase64Bytes, 2 * image.data.length);
   assert.equal(entries().at(-1)!.data.stats.cumulativeBandwidthForces, 1);
   await session.prompt("Inspect the original and collect a new long result", { images: [image] });
   await session.prompt("Follow up on the new result");
   assert.equal(imageCount(bodies.at(-1)!), 1, "a new deferral after the prior force receives a fresh budget");
   assert.equal(entries().at(-1)!.data.stats.deferredBase64Bytes, image.data.length);
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert.equal(entries().at(-1)!.data.stats.deferredBase64Bytes, 3 * image.data.length, "session statistics remain cumulative even when the budget resets");
 });
 
@@ -383,11 +383,11 @@ test("Pi threshold compaction is deferred when historical image trimming restore
   assert.equal(bodies.length, 1, "no extra summary provider request");
   assert.equal(imageCount(bodies[0]), 0);
   assert.equal(session.sessionManager.getBranch().filter(entry => entry.type === "compaction").length, 0);
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert(entries().at(-1)!.data.stats.deferredCompactions >= 1);
   await session.compact();
   assert.equal(session.sessionManager.getBranch().filter(entry => entry.type === "compaction").length, 1);
-  await session.prompt("/image-context-trimmer status");
+  await session.prompt("/trimmer status");
   assert.equal(entries().at(-1)!.data.stats.nativeCompactions, 1);
   assert.equal(entries().at(-1)!.data.stats.nativeCompactionUsageRecords, 1);
   assert(entries().at(-1)!.data.stats.nativeCompactionTokens > 0);
@@ -409,7 +409,7 @@ test("native threshold guard ignores usage invalidated by a persisted context ed
   assert.equal(guarded.bodies.length, 1);
   assert.equal(imageCount(guarded.bodies[0]), 0);
   assert.equal(guarded.session.sessionManager.getBranch().filter(entry => entry.type === "compaction").length, 0);
-  await guarded.session.prompt("/image-context-trimmer status");
+  await guarded.session.prompt("/trimmer status");
   assert(guarded.entries().at(-1)!.data.stats.deferredCompactions > 0);
 });
 

@@ -60,9 +60,9 @@ pi -e ./src/index.ts
 
 | 命令 | 效果 |
 |---|---|
-| `/image-context-trimmer status` | 展示加载以来的累计统计。 |
-| `/image-context-trimmer on` / `off` | 开启/关闭裁剪。 |
-| `/image-context-trimmer display summary` / `display off` | 开启/关闭自动任务卡片。 |
+| `/trimmer status` | 展示加载以来的累计统计。 |
+| `/trimmer on` / `off` | 开启/关闭裁剪。 |
+| `/trimmer display summary` / `display off` | 开启/关闭自动任务卡片。 |
 
 使用 `Ctrl+O` 展开 Pi 原生对话卡片，查看省略字节、原图恢复、报告的 Token 用量及缓存读取比例、预计回本次数、暂缓体积和压缩次数。卡片不进入模型上下文。命令作用于当前加载的会话，不修改配置文件。
 
