@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, type AssistantMessage, type ImageContent, type UserMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { findImage, imageId, indexSourceImages, projectImages, RECALL_TOOL, supportsProjection } from "../src/image-context.ts";
+import { findImage, imageId, indexSourceImages, projectImages, PREVIEW_GROUP_DETAIL, READ_PREVIEW_PATH_DETAIL, RECALL_TOOL, supportsProjection } from "../src/image-context.ts";
 
 const image: ImageContent = { type: "image", mimeType: "image/png", data: Buffer.alloc(1024).toString("base64") };
 const user = (content: UserMessage["content"]): UserMessage => ({ role: "user", content, timestamp: 1 });
@@ -247,4 +247,21 @@ test("only configured, successfully processed earlier preview batches may become
   assert.deepEqual(trimmed.messages[6], recalled[6], "an explicitly recalled image remains visible");
   assert.equal(countImages(trimmed.messages, secondImage), 0);
   assert.equal(countImages(trimmed.messages, thirdImage), 1);
+});
+
+test("native read slots and explicit third-party preview groups isolate replacement", () => {
+  const desktop = "/workspace/desktop.png", mobile = "/workspace/mobile.png";
+  const imageFor = (n: number) => ({ ...image, data: Buffer.alloc(1024, n).toString("base64") });
+  const read = (n: number, path?: string) => ({ ...result(imageFor(n), "read-" + n, "read"), details: path ? { [READ_PREVIEW_PATH_DETAIL]: path } : undefined });
+  const capture = (n: number, group?: string, tool = "preview") => ({ ...result(imageFor(n), "preview-" + n, tool), details: group === undefined ? undefined : { [PREVIEW_GROUP_DETAIL]: group } });
+  const messages = [user([imageFor(9)]), ...[read(1, desktop), read(2, mobile), read(3), read(4, "/outside.png"),
+    capture(5, "desktop"), capture(6, "mobile"), capture(7, "desktop", "other"), read(10, desktop), capture(11, "desktop"),
+    capture(12, "", "preview"), read(13, desktop)].flatMap(message => [assistant("toolUse"), message])];
+  const projected = projectImages(messages, () => true, imageId, undefined, ["read", "preview"], [desktop, mobile]);
+  for (const n of [1, 5, 10]) assert.equal(countImages(projected.messages, imageFor(n)), 0, "retired " + n);
+  for (const n of [2, 3, 4, 6, 7, 9, 11, 12, 13]) assert.equal(countImages(projected.messages, imageFor(n)), 1, "protected " + n);
+  assert.equal(projected.omittedImages, 3);
+  assert.equal(projectImages(messages, () => true).omittedImages, 0);
+  const recalled = [...messages, assistant("toolUse"), result(imageFor(1), "recall", RECALL_TOOL)];
+  assert.equal(countImages(projectImages(recalled, () => true, imageId, undefined, ["preview"], [desktop]).messages, imageFor(1)), 1);
 });

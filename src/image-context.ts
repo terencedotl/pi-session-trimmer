@@ -1,8 +1,33 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 
 export const RECALL_TOOL = "recall_context_image";
+export const PREVIEW_GROUP_DETAIL = "imageContextTrimmerPreviewGroup";
+export const READ_PREVIEW_PATH_DETAIL = "imageContextTrimmerReadPreviewPath";
+
+export function isPreviewPath(path: unknown): path is string {
+  return typeof path === "string" && path.length > 0 && path === path.trim() &&
+    !/^[~@]|[\x00-\x1f\x7f]/.test(path);
+}
+
+export function resolvePreviewPath(cwd: string, path: unknown): string | undefined {
+  return isPreviewPath(path) ? resolve(cwd, path) : undefined;
+}
+
+function previewGroup(message: AgentMessage, tools: readonly string[], readPaths: readonly string[]): string | undefined {
+  if (message.role !== "toolResult" || message.isError || message.toolName === RECALL_TOOL) return undefined;
+  const details = message.details as Record<string, unknown> | undefined;
+  if (message.toolName === "read") {
+    const path = details?.[READ_PREVIEW_PATH_DETAIL];
+    return typeof path === "string" && readPaths.includes(path) ? JSON.stringify(["read", path]) : undefined;
+  }
+  if (!tools.includes(message.toolName)) return undefined;
+  const group = details?.[PREVIEW_GROUP_DETAIL];
+  if (group !== undefined && (typeof group !== "string" || !group.length || group !== group.trim())) return undefined;
+  return JSON.stringify(["tool", message.toolName, group ?? null]);
+}
 
 const imageIds = new WeakMap<ImageContent, { mimeType: string; data: string; id: string }>();
 
@@ -57,32 +82,32 @@ export function indexSourceImages(messages: readonly AgentMessage[]) {
   };
 }
 
-function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, tools: readonly string[]) {
-  if (!tools.length) return () => false;
+function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, tools: readonly string[], readPaths: readonly string[]) {
+  if (!tools.length && !readPaths.length) return () => false;
   const latest = new Map<string, { generation: number; ids: Set<string> }>();
-  const generations = new Map<number, number>();
+  const generations = new Map<number, { generation: number; group: string }>();
   let generation = 0;
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
     if (message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")) generation++;
-    if (message.role !== "toolResult" || message.isError || message.toolName === RECALL_TOOL || !tools.includes(message.toolName)) continue;
+    const group = previewGroup(message, tools, readPaths);
+    if (group === undefined) continue;
     const ids = (imageBlocks(message) ?? []).flatMap(block => block.type === "image" ? identify(block) ?? [] : []);
     if (!ids.length) continue;
-    generations.set(i, generation);
-    let batch = latest.get(message.toolName);
+    generations.set(i, { generation, group });
+    let batch = latest.get(group);
     // Parallel results share a generation; failed responses do not advance it.
-    if (batch?.generation !== generation) latest.set(message.toolName, batch = { generation, ids: new Set() });
+    if (batch?.generation !== generation) latest.set(group, batch = { generation, ids: new Set() });
     for (const id of ids) batch.ids.add(id);
   }
   return (i: number, id: string) => {
-    const message = messages[i];
     const at = generations.get(i);
-    const batch = message.role === "toolResult" ? latest.get(message.toolName) : undefined;
-    return at !== undefined && batch !== undefined && at < batch.generation && !batch.ids.has(id);
+    const batch = at ? latest.get(at.group) : undefined;
+    return at !== undefined && batch !== undefined && at.generation < batch.generation && !batch.ids.has(id);
   };
 }
 
-export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = []) {
+export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = [], replaceableReadPaths: readonly string[] = []) {
   let completedThrough = -1;
   let pendingStop = -1;
   // Tool calls do not prove the model has finished using the visual evidence.
@@ -99,7 +124,7 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
   const result = messages.slice();
   const includedImages = new Set<string>();
   const activeImages = new Set<string>();
-  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, replaceableImageTools);
+  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, replaceableImageTools, replaceableReadPaths);
   for (let i = completedThrough + 1; i < messages.length; i++) {
     for (const block of imageBlocks(messages[i]) ?? []) {
       if (block.type === "image") {

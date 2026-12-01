@@ -219,6 +219,12 @@ test("configuration validates display mode and enable flag", async t => {
     await writeFile(file, JSON.stringify({ replaceableImageTools: value }));
     assert.throws(() => readTrimConfig(file), /exact tool names/);
   }
+  for (const value of [true, "screen.png", [1], [""], [" screen.png"], ["~/screen.png"], ["@screen.png"], ["screen\n.png"]]) {
+    await writeFile(file, JSON.stringify({ replaceableReadPaths: value }));
+    assert.throws(() => readTrimConfig(file), /exact absolute or working-directory-relative paths/);
+  }
+  await writeFile(file, '{"replaceableReadPaths":["preview/desktop.png","/tmp/mobile.png"]}');
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableReadPaths: ["preview/desktop.png", "/tmp/mobile.png"] });
   await writeFile(file, '{"replaceableImageTools":["preview"]}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableImageTools: ["preview"] });
   await writeFile(file, '{"cacheAware":false,"compactionGuard":false,"cacheHorizonRequests":8,"maxDeferredBase64Bytes":0,"maxCumulativeDeferredBase64Bytes":0}');

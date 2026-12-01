@@ -6,7 +6,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { trackArtifacts } from "./artifact-manifest.ts";
 import { chooseProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
-import { findImage, indexSourceImages, projectImages, RECALL_TOOL, supportsProjection } from "./image-context.ts";
+import { findImage, indexSourceImages, projectImages, READ_PREVIEW_PATH_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
 import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
 export default function imageContext(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string } = {}): void {
@@ -35,7 +35,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       ids.set(block, id);
       return id;
     };
-    return { full: projectImages(messages, () => true, identify, undefined, config.replaceableImageTools), identify };
+    return { full: projectImages(messages, () => true, identify, undefined, config.replaceableImageTools, config.replaceableReadPaths), identify };
   };
 
   const forStats = (update: (stats: TrimStatistics) => void) => {
@@ -59,10 +59,25 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     resetCache();
     try {
       config = readTrimConfig(options.configPath ?? join(getAgentDir(), "image-context-trimmer.json"));
+      config.replaceableReadPaths = config.replaceableReadPaths.flatMap(path => resolvePreviewPath(ctx.cwd, path) ?? []);
     } catch {
       config = { ...defaultConfig };
       ctx.ui.notify("Invalid image-context-trimmer.json; using defaults.", "warning");
     }
+  });
+  pi.on("tool_result", (event, ctx) => {
+    if (!config.enabled || event.toolName !== "read" || event.isError || event.parentToolCallId ||
+        !event.content.some(block => block.type === "image")) return;
+    const path = resolvePreviewPath(ctx.cwd, event.input.path);
+    if (path && config.replaceableReadPaths.includes(path) &&
+        (event.details === undefined || (event.details !== null && typeof event.details === "object" && !Array.isArray(event.details)))) {
+      return { details: { ...event.details, [READ_PREVIEW_PATH_DETAIL]: path } };
+    }
+  });
+  pi.on("before_agent_start", (event, ctx) => {
+    if (whyBypassed(ctx) || !config.replaceableReadPaths.length || !pi.getActiveTools().includes("read")) return;
+    return { systemPrompt: event.systemPrompt + "\n\nImage context trimmer: For disposable iterative previews only, use these configured file slots: " +
+      JSON.stringify(config.replaceableReadPaths) + ". Each path is a separate replaceable preview group. Reuse a slot only for the same view when earlier versions are no longer needed. Keep references, comparisons, and deliverables outside these slots; do not overwrite needed files." };
   });
   const artifacts = trackArtifacts(pi, () => config.artifactManifest);
   pi.on("agent_start", () => { task ??= emptyStatistics(); });
