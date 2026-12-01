@@ -3,6 +3,7 @@ import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import { trackArtifacts } from "./artifact-manifest.ts";
 import { chooseProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
 import { findImage, indexSourceImages, projectImages, RECALL_TOOL, supportsProjection } from "./image-context.ts";
@@ -63,6 +64,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       ctx.ui.notify("Invalid image-context-trimmer.json; using defaults.", "warning");
     }
   });
+  const artifacts = trackArtifacts(pi, () => config.artifactManifest);
   pi.on("agent_start", () => { task ??= emptyStatistics(); });
   pi.on("before_provider_request", () => {
     // Count an issued logical projection once, not context previews, retries, or cache-warming replays.
@@ -151,6 +153,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   });
 
   pi.on("context_with_system", (event, ctx) => {
+    artifacts.projected(event.messages);
     pending = undefined;
     pendingDecision = undefined;
     sent = false;
@@ -170,7 +173,10 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     pendingDecision = decision;
     const metrics = measureProjection(event.messages, projection);
     forStats(stats => recordProjection(stats, metrics));
-    if (projection.omittedImages) return { messages: projection.messages };
+    if (projection.omittedImages) {
+      artifacts.projected(event.messages, projection.messages);
+      return { messages: projection.messages };
+    }
   });
 
   pi.registerCommand("image-context-trimmer", {

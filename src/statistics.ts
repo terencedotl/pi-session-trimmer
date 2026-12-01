@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { EntryRenderer } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
+import { parseArtifactConfig, type ArtifactManifestConfig } from "./artifact-manifest.ts";
 import { defaultCachePolicy, type CacheDecision, type CachePolicy } from "./cache-economics.ts";
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
-export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; replaceableImageTools: readonly string[] }
+export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; replaceableImageTools: readonly string[]; artifactManifest?: ArtifactManifestConfig }
 export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true, replaceableImageTools: [] };
 
 export function readTrimConfig(path: string): TrimConfig {
@@ -27,7 +28,8 @@ export function readTrimConfig(path: string): TrimConfig {
   if (cacheHorizonRequests !== undefined && (!Number.isSafeInteger(cacheHorizonRequests) || cacheHorizonRequests < 1)) throw new Error("cacheHorizonRequests must be a positive integer.");
   if (maxDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxDeferredBase64Bytes) || maxDeferredBase64Bytes < 0)) throw new Error("maxDeferredBase64Bytes must be a non-negative integer.");
   if (maxCumulativeDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxCumulativeDeferredBase64Bytes) || maxCumulativeDeferredBase64Bytes < 0)) throw new Error("maxCumulativeDeferredBase64Bytes must be a non-negative integer.");
-  return { enabled: enabled ?? defaultConfig.enabled, display: display ?? defaultConfig.display,
+  const artifactManifest = parseArtifactConfig((data as Record<string, unknown>).artifactManifest);
+  return { ...(artifactManifest ? { artifactManifest } : {}), enabled: enabled ?? defaultConfig.enabled, display: display ?? defaultConfig.display,
     cacheAware: cacheAware ?? defaultConfig.cacheAware, cacheHorizonRequests: cacheHorizonRequests ?? defaultConfig.cacheHorizonRequests,
     maxDeferredBase64Bytes: maxDeferredBase64Bytes ?? defaultConfig.maxDeferredBase64Bytes,
     maxCumulativeDeferredBase64Bytes: maxCumulativeDeferredBase64Bytes ?? defaultConfig.maxCumulativeDeferredBase64Bytes,
