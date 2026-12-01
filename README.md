@@ -66,61 +66,48 @@ Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, imag
 
 `npm run check` passes type checking and 61 unit and Pi SDK integration tests.
 
-### Configured intermediate previews (local SDK)
+### Latest development-workflow comparison (0.5.0)
 
-Five reference images and 55 successive distinct PNG previews, with one explicit recall in both trials: the original active-image policy sent 1,880 image blocks (31,192,960 Base64 bytes); the configured preview policy sent 342 blocks (5,674,464 bytes), **81.8% less**, across 57 requests each. All originals remained byte-identical in disk-backed session history. This fixture uses a deterministic mock model and measures actual serialized local HTTP requests, not visual accuracy or billing.
+2026-11-30 · GPT-6.2 Sol over SSE, Pi 1.6.0. Each arm completed the same frontend development task from the same starting files and five visual references: read and edit actual code, capture browser previews, run checks, and verify the final implementation. Each arm ran once in its own session with native compaction and retries disabled. The 0.5.0 arm explicitly enabled `replaceableImageTools: ["capture_preview"]` with the default cache economics; an empty list leaves the new preview policy inactive.
 
-### Intermediate previews (GPT-6.2 Sol, SSE)
+![Latest development-workflow benchmarks: no extension, 0.4.0, and 0.5.0; real-model observations and fixed local SDK comparisons](assets/benchmark-comparison.svg)
 
-Each paired trial used five attached reference images and six sequential preview results, default cache economics, separate sessions, and exact-match scoring. The configured policy sent **26.8% fewer Base64 bytes** in the intended task (only the latest preview remains relevant). When two earlier previews were needed, two recalls eliminated the payload saving. Configure only genuinely replaceable previews.
-
-| Metric | Latest preview: 0.4.0 | Latest preview: 0.5.0 | Revisit earlier previews: 0.4.0 | Revisit earlier previews: 0.5.0 |
-|---|---:|---:|---:|---:|
-| Base64 bytes | 4,270,920 | 3,127,128 | 4,270,920 | 4,271,656 |
-| Serialized request bytes | 4,300,318 | 3,157,173 | 4,300,402 | 4,315,433 |
-| Model requests / recalls | 7 / 0 | 7 / 0 | 7 / 0 | 9 / 2 |
-| Reported total tokens | 8,673 | 8,365 | 8,733 | 12,061 |
-| Estimated catalog cost | $0.012152 | $0.012266 | $0.014848 | $0.018015 |
-| Observed elapsed time | 44.9 s | 37.0 s | 40.7 s | 46.3 s |
-| Correct fields | 6/6 | 6/6 | 8/8 | 8/8 |
-
-Each pair is a single observed trial, not a billing or latency guarantee. An additional 12-preview comparison stopped on request nine in both versions and could not be scored; the 55-preview workload above is a local SDK measurement, not a completed real-model comparison.
-
-### 0.4.0 real-model comparison
-
-GPT-6.2 Sol, 2026-11-27: a fresh on/off pair using the same four prompts, eight synthetic document images, exact-match scoring, and separate sessions with native compaction disabled. Both trials completed.
-
-![Latest GPT-6.2 Sol comparison: request size, image blocks, tokens, and estimated catalog cost](assets/benchmark-comparison.svg)
-
-| Metric | Without extension | With extension | Change |
+| Metric | No extension | 0.4.0 | 0.5.0 |
 |---|---:|---:|---:|
-| Request JSON | 18.47 MiB | 6.90 MiB | −62.7% |
-| Base64 payload | 18.40 MiB | 6.82 MiB | −62.9% |
-| Zstd body estimate | 12.94 MiB | 5.15 MiB | −60.2% |
-| Image blocks | 32 | 11 | −65.6% |
-| Reported total tokens | 22,009 | 17,634 | −19.9% |
-| Uncached input tokens | 7,387 | 8,350 | +13.0% |
-| Cache-read tokens | 14,208 | 8,832 | −37.8% |
-| Output tokens | 414 | 452 | +9.2% |
-| Observed elapsed time | 160.9 s | 108.2 s | −32.7% |
-| Estimated catalog cost | $0.020335 | $0.022103 | +8.7% |
-| Model requests | 13 | 13 | — |
-| Correct fields | 19/19 | 19/19 | — |
+| Cumulative Base64 bytes | 2,224,164 | 4,073,604 | 2,056,472 |
+| Serialized request bytes | 2,277,996 | 4,216,861 | 2,109,906 |
+| Initial attachments: Base64 bytes | 1,443,872 | 2,165,808 | 1,443,872 |
+| Tool images: Base64 bytes | 780,292 | 1,907,796 | 612,600 |
+| Image blocks | 31 | 57 | 28 |
+| Tool screenshots | 7 | 9 | 6 |
+| Tool calls | 10 | 14 | 9 |
+| Model requests | 4 | 6 | 4 |
+| Recalls | 0 | 0 | 0 |
+| Reported total tokens | 38,294 | 75,389 | 36,504 |
+| Uncached input tokens | 14,786 | 18,992 | 14,161 |
+| Cache-read tokens | 20,608 | 51,328 | 19,712 |
+| Output tokens | 2,900 | 5,069 | 2,631 |
+| Estimated catalog cost | $0.060633 | $0.093807 | $0.056603 |
+| Observed elapsed time | 75.7 s | 136.3 s | 71.7 s |
+| Acceptance checks passed | 23/23 | 23/23 | 23/23 |
 
-Request JSON fell by **62.7%** and total tokens by **19.9%**, with the same accuracy and request count. Neither trial had tool failures; one recall replaced an ordinary read. Uncached input increased, so estimated catalog cost also increased. The estimate uses this run’s catalog rates ($2 input, $0.10 cached read, $10 output per million tokens), not billed cost. Zstd is recomputed at level 3; timing is a single observation. Both economic decisions trimmed rather than deferred; selective deferral and compaction are covered by the SDK checks below.
+0.5.0 had the lowest observed cumulative Base64 volume (7.54% below no extension and 49.52% below 0.4.0). **These are end-to-end observations, not an isolated trimming effect:** the model chose different development paths, 0.4.0 performed an additional revision, and 0.5.0 retained all eleven images in its final request. All three implementations passed 23/23 functional and visual checks. The catalog estimate uses the model's rates ($2 input, $0.10 cache-read, $10 output per million tokens); it is not a bill.
 
-### Cache and compaction checks (local SDK)
+### Fixed 19-request development workflow (local SDK)
 
-Identical seven-request fixture with an early small image, long text, and a later large image:
+To isolate the policy from the model's tool choices, each arm executed the same staged file edits and checks, and used the same frozen images captured from the actual browser-rendered states. Each trial issued 19 requests and passed 23/23 browser checks. The 0.5.0 arm configured only the replaceable preview tool, not the independent evidence tool. Responses came from a deterministic local mock model; the warm condition uses simulated prefix-cache usage, not observed provider cache behavior.
 
-| Policy | JSON bytes | Simulated input/cache cost |
-|---|---:|---:|
-| All-or-nothing / retain both | 1,254,477 | $0.033396 |
-| Immediate trimming | 489,353 | $0.051823 |
-| Selective trimming | **555,237** | **$0.033002** |
+| Cache condition | Metric | No extension | 0.4.0 | 0.5.0 |
+|---|---|---:|---:|---:|
+| Cold | Cumulative Base64 bytes | 12,404,496 | 11,632,948 | 9,744,424 |
+| Cold | Serialized request bytes | 12,642,091 | 11,880,264 | 9,991,777 |
+| Cold | Image blocks | 176 | 167 | 144 |
+| Simulated warm | Cumulative Base64 bytes | 12,404,496 | 11,632,948 | 11,632,948 |
+| Simulated warm | Serialized request bytes | 12,642,091 | 11,880,264 | 11,880,853 |
+| Simulated warm | Image blocks | 176 | 167 | 167 |
 
-Selective trimming reduced JSON by **55.7%** versus all-or-nothing and simulated cost by **36.3%** versus immediate trimming. Separately, the compaction guard reduced two SDK requests to one by avoiding a redundant summary; budget enforcement and reattachment deduplication also passed.
+In the cold-cache fixture, 0.5.0 reduced total Base64 by **21.44% versus no extension and 16.23% versus 0.4.0**. In the simulated warm-cache fixture, the cache-aware policy retained the additional preview images, so 0.5.0 matched 0.4.0 (6.22% below no extension). All arms had the same task result; the fixed replay does not measure model visual comprehension or billed cost.
 
-JSON and Base64 are request-context measurements, not network captures. Estimated costs, simulated cache savings, and observed token usage are not billing guarantees. The original images remain in the session; re-examining a historical image may require recall.
+JSON and Base64 are serialized request measurements, not network captures. Results depend on workload, model decisions, recall requirements, and cache conditions; they are not universal cost, accuracy, or latency guarantees. Original images remain in the session.
 
 [MIT](LICENSE).
