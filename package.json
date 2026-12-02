@@ -53,6 +53,8 @@
     "README_zh.md",
     "assets/benchmark-comparison.svg",
     "docs/artifact-manifest.md",
+    "docs/usage.md",
+    "docs/benchmarks.md",
     "CONTRIBUTING.md"
   ],
   "publishConfig": {
