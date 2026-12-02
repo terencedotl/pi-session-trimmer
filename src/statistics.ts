@@ -1,4 +1,4 @@
-﻿import { readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { EntryRenderer } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
@@ -56,10 +56,11 @@ export interface ProjectionMetrics {
   referenceBytes: number;
   budgetImages: number;
   budgetBytes: number;
+  budgetExceededProjections: number;
 }
 
-export function measureProjection(messages: readonly AgentMessage[], projected?: { messages: readonly AgentMessage[]; omittedImages: number; omittedBase64Bytes: number; budgetImages?: number; budgetBytes?: number }): ProjectionMetrics {
-  const metrics = { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: projected?.omittedImages ?? 0, omittedBase64Bytes: projected?.omittedBase64Bytes ?? 0, referenceBytes: 0, budgetImages: projected?.budgetImages ?? 0, budgetBytes: projected?.budgetBytes ?? 0 };
+export function measureProjection(messages: readonly AgentMessage[], projected?: { messages: readonly AgentMessage[]; omittedImages: number; omittedBase64Bytes: number; budgetImages?: number; budgetBytes?: number; budgetExceededProjections?: number }): ProjectionMetrics {
+  const metrics = { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: projected?.omittedImages ?? 0, omittedBase64Bytes: projected?.omittedBase64Bytes ?? 0, referenceBytes: 0, budgetImages: projected?.budgetImages ?? 0, budgetBytes: projected?.budgetBytes ?? 0, budgetExceededProjections: projected?.budgetExceededProjections ?? 0 };
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i];
     if ((message.role !== "user" && message.role !== "toolResult") || !Array.isArray(message.content)) continue;
@@ -106,7 +107,7 @@ export interface TrimStatistics extends ProjectionMetrics {
 }
 
 export function emptyStatistics(): TrimStatistics {
-  return { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
+  return { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, budgetExceededProjections: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
 }
 
 export function recordProjection(stats: TrimStatistics, metrics: ProjectionMetrics, bypass?: BypassReason): void {
@@ -117,6 +118,7 @@ export function recordProjection(stats: TrimStatistics, metrics: ProjectionMetri
   stats.referenceBytes += metrics.referenceBytes;
   stats.budgetImages += metrics.budgetImages;
   stats.budgetBytes += metrics.budgetBytes;
+  stats.budgetExceededProjections += metrics.budgetExceededProjections;
   if (bypass) {
     stats.bypassedProjections++;
     stats.bypassReasons[bypass] = (stats.bypassReasons[bypass] ?? 0) + 1;
@@ -146,7 +148,8 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
   box.addChild(new Text(`${theme.fg("accent", "Image Context Trimmer")} · ${scope}`, 0, 0));
   if (data.scope === "session") box.addChild(new Text(`Trimming: ${data.config.enabled ? "on" : "off"} · ${data.bypass ? "bypassed" : "eligible"} · Auto display: ${data.config.display}`, 0, 0));
   box.addChild(new Text(`Image blocks ${s.imageBlocks} → ${s.imageBlocks - s.omittedImages} · ${s.omittedImages} replaced · Base64 omitted ${formatBytes(s.omittedBase64Bytes)}${percent}`, 0, 0));
-  if (s.budgetImages > 0) box.addChild(new Text(`Request budget: ${s.budgetImages} oldest image(s) replaced · ${formatBytes(s.budgetBytes)} removed (cap ${data.config.maxRequestImages || "off"} images / ${data.config.maxRequestImageBytes ? formatBytes(data.config.maxRequestImageBytes) : "off"})`, 0, 0));
+  if (s.budgetImages > 0) box.addChild(new Text(`Request budget: ${s.budgetImages} image(s) replaced · ${formatBytes(s.budgetBytes)} removed (target ${data.config.maxRequestImages || "off"} images / ${data.config.maxRequestImageBytes ? formatBytes(data.config.maxRequestImageBytes) : "off"})`, 0, 0));
+  if (s.budgetExceededProjections > 0) box.addChild(new Text(`Request budget exceeded in ${s.budgetExceededProjections} projection(s); protected images retained.`, 0, 0));
   if (s.recallAttempts > 0) box.addChild(new Text(`Image recalls ${s.successfulRecalls}/${s.recallAttempts} successful`, 0, 0));
   const reasons = Object.entries(s.bypassReasons).map(([reason, count]) => `${reason} (${count})`).join(", ");
   if (data.bypass || reasons) box.addChild(new Text(theme.fg("dim", `Bypass: ${data.bypass ?? reasons}`), 0, 0));
@@ -167,7 +170,7 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
       ...(s.inputTokens !== undefined ? [`Input ${s.inputTokens.toLocaleString("en-US")} · cache read ${s.cacheReadTokens.toLocaleString("en-US")} · cache write ${s.cacheWriteTokens.toLocaleString("en-US")} · output ${s.outputTokens.toLocaleString("en-US")}`] : []),
       ...(inputTotal > 0 ? [`Reported cache-read ratio: ${(100 * s.cacheReadTokens / inputTotal).toFixed(1)}% of input tokens`] : []),
       ...(s.cumulativeBandwidthForces !== undefined ? [`Cumulative bandwidth limit enforced: ${s.cumulativeBandwidthForces} · selective projections: ${s.selectiveProjections}`] : []),
-      ...(decision ? [`Latest cache decision: ${decision.reason} · horizon ${decision.horizonRequests} requests`,
+      ...(decision ? [`Latest cache decision${decision.budgetApplied ? " (pre-budget estimates)" : ""}: ${decision.reason} · horizon ${decision.horizonRequests} requests`,
         `Estimated retained cache tokens invalidated: ${decision.invalidatedRetainedTokens} · saved/request: ${decision.savedTokensPerRequest}`,
         `Estimated rewrite cost: ${decision.estimatedRewriteCost === undefined ? "n/a" : "$" + decision.estimatedRewriteCost.toFixed(6)} · projected read savings: ${decision.estimatedReadSavings === undefined ? "n/a" : "$" + decision.estimatedReadSavings.toFixed(6)} · break-even: ${decision.breakEvenRequests === undefined ? "n/a" : decision.breakEvenRequests.toFixed(1) + " requests"}`,
         `Deferred Base64 for latest decision: ${formatBytes(decision.deferredBase64Bytes)} (catalog estimates, not billing)`] : []),

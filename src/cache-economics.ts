@@ -1,4 +1,4 @@
-﻿import { createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, Model, Usage } from "@earendil-works/pi-ai";
 import { estimateTokens } from "@earendil-works/pi-coding-agent";
@@ -23,7 +23,7 @@ export interface WarmProjection extends ProjectionSnapshot {
   longCacheWriteSeen?: boolean;
 }
 export interface CacheDecision {
-  reason: "economic" | "selective" | "deferred" | "bandwidth limit" | "cumulative bandwidth limit" | "window pressure" | "pricing unavailable";
+  reason: "economic" | "selective" | "deferred" | "bandwidth limit" | "cumulative bandwidth limit" | "window pressure" | "pricing unavailable" | "request image budget";
   savedTokensPerRequest: number;
   invalidatedRetainedTokens: number;
   horizonRequests: number;
@@ -31,6 +31,7 @@ export interface CacheDecision {
   estimatedReadSavings?: number;
   breakEvenRequests?: number;
   deferredBase64Bytes: number;
+  budgetApplied?: boolean;
 }
 
 function hash(value: unknown, identify: Identify): string {
@@ -69,6 +70,22 @@ export function snapshotProjection(raw: AgentMessage[], sent: AgentMessage[], id
     }
   }
   return { raw: originals, sent: sent.map((message, i) => message === raw[i] ? originals[i] : fingerprint(message, identify)), omitted };
+}
+
+/** Count only lifecycle-eligible image bytes still visible in the final request. */
+export function remainingDeferredBytes(raw: AgentMessage[], full: AgentMessage[], sent: AgentMessage[]): number {
+  let bytes = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const before = raw[i], candidate = full[i], actual = sent[i];
+    if ((before.role !== "user" && before.role !== "toolResult") || !Array.isArray(before.content) ||
+      (candidate.role !== "user" && candidate.role !== "toolResult") || !Array.isArray(candidate.content) ||
+      (actual.role !== "user" && actual.role !== "toolResult") || !Array.isArray(actual.content)) continue;
+    for (let j = 0; j < before.content.length; j++) {
+      const block = before.content[j];
+      if (block.type === "image" && candidate.content[j]?.type === "text" && actual.content[j]?.type === "image") bytes += block.data.length;
+    }
+  }
+  return bytes;
 }
 
 function cacheSegments(messages: readonly MessageFingerprint[]) {

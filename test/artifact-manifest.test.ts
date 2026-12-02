@@ -35,7 +35,7 @@ test("artifact configuration is opt-in and rejects invalid roots and tool lists"
   assert.throws(() => parseArtifactConfig({ root: "/tmp", directory: "/tmp/manifest", tools: [""] }));
 });
 
-test("real Pi SDK: explicit registration, trimmed preview, upload and unchanged disk files", async t => {
+for (const budgetOnly of [false, true]) test(`real Pi SDK: ${budgetOnly ? "budget-only omission keeps registered files" : "explicit registration, trimmed preview, upload and unchanged disk files"}`, async t => {
   const root = await mkdtemp(join(tmpdir(), "artifact-sdk-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cwd = join(root, "work"), agentDir = join(root, "agent"), directory = join(root, "manifests");
@@ -57,7 +57,7 @@ test("real Pi SDK: explicit registration, trimmed preview, upload and unchanged 
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const configPath = join(agentDir, "image-context-trimmer.json");
-  await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, replaceableImageTools: ["preview"], artifactManifest: { root: cwd, directory, tools: ["preview"] } }));
+  await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...(budgetOnly ? { maxRequestImages: 2, imageOffloadCountQuantum: 1 } : { replaceableImageTools: ["preview"] }), artifactManifest: { root: cwd, directory, tools: ["preview"] } }));
   const eventBus = createEventBus();
   const model: Model<"openai-completions"> = { id: "fixture", name: "Fixture", api: "openai-completions", provider: "artifact-fixture", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 };
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: "off" });
@@ -101,8 +101,8 @@ test("real Pi SDK: explicit registration, trimmed preview, upload and unchanged 
   assert.equal(files["obsolete.txt"].status, "delete");
   assert.equal(files["changed.txt"].status, "archive");
   assert.equal(files["changed.txt"].reason, "file-changed");
-  assert.equal(files["preview-1.png"].status, "delete");
-  assert.equal(files["preview-1.png"].contextTrimmed, true);
+  assert.equal(files["preview-1.png"].status, budgetOnly ? "archive" : "delete");
+  assert.equal(files["preview-1.png"].contextTrimmed, !budgetOnly);
   assert.equal(files["preview-2.png"].status, "archive");
   assert.equal(files["preview-2.png"].contextTrimmed, false);
   assert(!requests.at(-1)!.includes(images[0].data));

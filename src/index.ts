@@ -1,11 +1,10 @@
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { trackArtifacts } from "./artifact-manifest.ts";
-import { chooseProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
+import { chooseProjection, remainingDeferredBytes, snapshotProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
 import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
 import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
@@ -16,6 +15,8 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   let task: TrimStatistics | undefined;
   let previous: WarmProjection | undefined;
   let pending: ReturnType<typeof chooseProjection>["snapshot"];
+  let previousBudget: ReadonlyMap<string, string> | undefined;
+  let pendingBudget: ReadonlyMap<string, string> | undefined;
   let sent = false;
   let pendingDecision: CacheDecision | undefined;
   let cumulativeDeferredBytes = 0;
@@ -23,7 +24,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   let cacheWriteSeen = false;
   let longCacheWriteSeen = false;
   const resetCache = () => {
-    previous = undefined; pending = undefined; pendingDecision = undefined; sent = false;
+    previous = undefined; pending = undefined; pendingDecision = undefined; previousBudget = undefined; pendingBudget = undefined; sent = false;
     forceTrim = false; cacheWriteSeen = false; longCacheWriteSeen = false; cumulativeDeferredBytes = 0;
   };
   const createProjection = (messages: AgentMessage[], ctx: ExtensionContext) => {
@@ -60,10 +61,10 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     resetCache();
     try {
       config = readTrimConfig(options.configPath ?? join(getAgentDir(), "image-context-trimmer.json"));
-      config.replaceableReadDirs = config.replaceableReadDirs.map(dir => { const absolute = resolve(ctx.cwd, dir); return absolute.length > 1 ? absolute.replace(/[\\/]+$/, "") : absolute; });
-    } catch {
+      config.replaceableReadDirs = config.replaceableReadDirs.map(dir => resolve(ctx.cwd, dir));
+    } catch (error) {
       config = { ...defaultConfig };
-      ctx.ui.notify("Invalid image-context-trimmer.json; using defaults.", "warning");
+      ctx.ui.notify(`Invalid image-context-trimmer.json; using defaults. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
   pi.on("tool_result", (event, ctx) => {
@@ -71,21 +72,21 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
         !event.content.some(block => block.type === "image")) return;
     const path = resolvePreviewPath(ctx.cwd, event.input.path);
     const dir = path ? matchPreviewDir(config.replaceableReadDirs, path) : undefined;
-    if (path && dir && existsSync(path) &&
+    if (path && dir &&
         (event.details === undefined || (event.details !== null && typeof event.details === "object" && !Array.isArray(event.details)))) {
       return { details: { ...event.details, [READ_PREVIEW_DIR_DETAIL]: dir } };
     }
   });
   pi.on("before_agent_start", (event, ctx) => {
     if (whyBypassed(ctx) || !config.replaceableReadDirs.length || !pi.getActiveTools().includes("read")) return;
-    return { systemPrompt: event.systemPrompt + "\n\nImage context trimmer: For disposable iterative previews only, use these configured file slots: " +
-      JSON.stringify(config.replaceableReadDirs) + ". Every image read from a file anywhere below one of these directories shares that directory's replaceable preview group; only the newest batch in a group stays visible. Use these directories only for throwaway iterations of the same view; keep references, comparisons, and deliverables outside them." };
+    return { systemPrompt: event.systemPrompt + "\n\nImage context trimmer: For disposable iterative previews only, use these configured preview directories: " +
+      JSON.stringify(config.replaceableReadDirs) + ". Every image read from a file anywhere below one of these directories shares that directory's replaceable preview group; older processed batches may become references. Use these directories only for throwaway iterations of the same view; keep references, comparisons, and deliverables outside them." };
   });
   const artifacts = trackArtifacts(pi, () => config.artifactManifest);
   pi.on("agent_start", () => { task ??= emptyStatistics(); });
   pi.on("before_provider_request", () => {
     // Count an issued logical projection once, not context previews, retries, or cache-warming replays.
-    if (!task || !pending || sent) return;
+    if (!task || (!pending && !pendingBudget) || sent) return;
     sent = true;
     const bytes = pendingDecision?.deferredBase64Bytes ?? 0;
     cumulativeDeferredBytes = bytes > 0 ? cumulativeDeferredBytes + bytes : 0;
@@ -122,8 +123,10 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     if (sent && pending && (stopReason === "stop" || stopReason === "toolUse") && usage.totalTokens > 0) {
       previous = { ...pending, usage, at: Date.now(), cacheWriteSeen, longCacheWriteSeen };
     } else previous = undefined;
+    if (sent && pendingBudget && (stopReason === "stop" || stopReason === "toolUse")) previousBudget = pendingBudget;
     pending = undefined;
     pendingDecision = undefined;
+    pendingBudget = undefined;
     sent = false;
     const tokens = usage.totalTokens;
     if (!Number.isFinite(tokens) || tokens < 0) return;
@@ -144,7 +147,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   pi.registerTool({
     name: RECALL_TOOL,
     label: "Recall context image",
-    description: "Read an original image from the current conversation by its image-reference ID. Completed-task images and configured replaceable previews may become references. Use this tool only when exact visual details are needed and not already visible. Recalled images stay available throughout the current task.",
+    description: "Read an original image from the current conversation by its image-reference ID. Completed-task images, configured replaceable previews, and older processed tool images under an enabled request budget may become references. Use this tool only when exact visual details are needed and not already visible. Recalled images stay available throughout the current task.",
     parameters: Type.Object({ id: Type.String({ description: "The exact 64-character image reference ID.", pattern: "^[a-f0-9]{64}$" }) }),
     async execute(_toolCallId, { id }, _signal, _onUpdate, ctx) {
       forStats(stats => { stats.recallAttempts++; });
@@ -173,6 +176,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     artifacts.projected(event.messages);
     pending = undefined;
     pendingDecision = undefined;
+    pendingBudget = undefined;
     sent = false;
     const bypass = whyBypassed(ctx);
     if (bypass || !ctx.model) {
@@ -186,24 +190,31 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     const pressure = forceTrim || (usage?.tokens != null && usage.contextWindow > 0 && usage.tokens >= 0.85 * usage.contextWindow);
     const { projection, snapshot, decision } = chooseProjection(event.messages, full, identify, previous, ctx.model, config, pressure, Date.now(), cumulativeDeferredBytes);
     forceTrim = false;
-    pending = snapshot;
-    pendingDecision = decision;
     const budgeted = applyImageBudget(projection.messages, () => true, identify, {
       maxImages: config.maxRequestImages,
       maxBytes: config.maxRequestImageBytes,
       countQuantum: config.imageOffloadCountQuantum,
       byteQuantum: config.imageOffloadByteQuantum,
-    });
+    }, { raw: event.messages, previous: previousBudget, replaceableImageTools: config.replaceableImageTools, replaceableReadDirs: config.replaceableReadDirs });
+    pendingBudget = config.maxRequestImages || config.maxRequestImageBytes ? budgeted.offloaded : undefined;
+    pending = snapshot && budgeted.budgetImages ? snapshotProjection(event.messages, budgeted.messages, identify, snapshot.raw) : snapshot;
+    pendingDecision = decision;
+    if (decision && budgeted.budgetImages) {
+      const deferredBase64Bytes = remainingDeferredBytes(event.messages, full.messages, budgeted.messages);
+      pendingDecision = { ...decision, budgetApplied: true, deferredBase64Bytes,
+        reason: deferredBase64Bytes < decision.deferredBase64Bytes ? "request image budget" : decision.reason };
+    }
     const metrics = measureProjection(event.messages, {
       messages: budgeted.messages,
       omittedImages: projection.omittedImages + budgeted.budgetImages,
       omittedBase64Bytes: projection.omittedBase64Bytes + budgeted.budgetBytes,
       budgetImages: budgeted.budgetImages,
       budgetBytes: budgeted.budgetBytes,
+      budgetExceededProjections: budgeted.budgetExceeded ? 1 : 0,
     });
     forStats(stats => recordProjection(stats, metrics));
+    if (projection.omittedImages) artifacts.projected(event.messages, projection.messages);
     if (projection.omittedImages || budgeted.budgetImages) {
-      artifacts.projected(event.messages, budgeted.messages);
       return { messages: budgeted.messages };
     }
   });

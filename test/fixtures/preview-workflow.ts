@@ -26,19 +26,17 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
   const configPath = join(agentDir, "image-context-trimmer.json");
   await writeFile(configPath, JSON.stringify({ display: "off", ...config }));
   for (const [n, image] of images.entries()) await writeFile(join(cwd, input(n)), Buffer.from(image.data, "base64"));
-  // Each preview directory is one replaceable group; every iteration of the same view overwrites its own file.
-  const slots: Record<string, number> = { "previews/desktop/1.png": 1, "previews/mobile/1.png": 3, "previews/desktop/2.png": 6, "previews/mobile/2.png": 9 };
-  for (const [slot, n] of Object.entries(slots)) await writeFile(join(cwd, slot), Buffer.from(images[n].data, "base64"));
 
   const read = (path: string, image: number, group?: string) => ({ name: "read", args: { path }, image, group });
+  const copy = (n: number, path: string) => ({ name: "bash", args: { command: `cp ${input(n)} ${path}` }, image: undefined, group: undefined });
   const capture = (n: number, group: string) => ({ name: "capture_preview", args: { n, group }, image: n, group: "tool:" + group });
   const steps = [
-    read("previews/desktop/1.png", 1, "read:desktop"), read(input(2), 2),
-    read("previews/mobile/1.png", 3, "read:mobile"),
+    copy(1, "previews/desktop/1.png"), read("previews/desktop/1.png", 1, "read:desktop"), read(input(2), 2),
+    copy(3, "previews/mobile/1.png"), read("previews/mobile/1.png", 3, "read:mobile"),
     capture(4, "desktop"), capture(5, "mobile"),
-    read("previews/desktop/2.png", 6, "read:desktop"),
+    copy(6, "previews/desktop/2.png"), read("previews/desktop/2.png", 6, "read:desktop"),
     capture(7, "desktop"), read(input(8), 8),
-    read("previews/mobile/2.png", 9, "read:mobile"), capture(10, "mobile"),
+    copy(9, "previews/mobile/2.png"), read("previews/mobile/2.png", 9, "read:mobile"), capture(10, "mobile"),
   ].filter(step => !nativeOnly || step.name !== "capture_preview");
   const originalIndices = [0, ...steps.flatMap(step => step.image === undefined ? [] : [step.image])];
   const required = new Set([0]);

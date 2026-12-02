@@ -1,5 +1,6 @@
-﻿import { createHash } from "node:crypto";
-import { isAbsolute, relative, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 
@@ -24,7 +25,7 @@ function fold(path: string): string {
 /** Whether `path` is a file anywhere below `dir`; false for the directory itself and for `/a/bc` vs `/a/b`. */
 export function isWithinDir(dir: string, path: string): boolean {
   const rel = relative(fold(dir), fold(path));
-  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 /** The most specific configured directory containing `path`, if any. */
@@ -34,7 +35,10 @@ export function matchPreviewDir(dirs: readonly string[], path: string): string |
     if (!isWithinDir(dir, path)) continue;
     if (matched === undefined || dir.length > matched.length) matched = dir;
   }
-  return matched;
+  if (!matched) return undefined;
+  try {
+    return isWithinDir(realpathSync(matched), realpathSync(path)) ? matched : undefined;
+  } catch { return undefined; }
 }
 
 function previewGroup(message: AgentMessage, tools: readonly string[], readDirs: readonly string[]): string | undefined {
@@ -128,7 +132,7 @@ function retiredPreviews(messages: AgentMessage[], start: number, identify: (ima
   };
 }
 
-export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = [], replaceableReadDirs: readonly string[] = []) {
+function activeTaskStart(messages: AgentMessage[]): number {
   let completedThrough = -1;
   let pendingStop = -1;
   // Tool calls do not prove the model has finished using the visual evidence.
@@ -140,6 +144,13 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
       pendingStop = -1;
     }
   }
+  return completedThrough + 1;
+}
+
+const imageReference = (id: string) => `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
+
+export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = [], replaceableReadDirs: readonly string[] = []) {
+  const completedThrough = activeTaskStart(messages) - 1;
   let omittedImages = 0;
   let omittedBase64Bytes = 0;
   const result = messages.slice();
@@ -170,7 +181,7 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
         return block;
       }
       // The same reference text remains valid when its first visible copy becomes historical.
-      const text = `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
+      const text = imageReference(id);
       const mandatory = active ? !firstActive : activeImages.has(id);
       if (block.data.length <= text.length || !recoverable(id) || !shouldReplace(i, j, active, mandatory)) {
         if (active) includedImages.add(id);
@@ -199,13 +210,12 @@ export interface RequestImageBudget {
 }
 
 /** How many leading (oldest) occurrences one request must drop to fit both bounds. */
-export function imageBudgetPrefix(lengths: readonly number[], budget: RequestImageBudget): number {
+export function imageBudgetPrefix(lengths: readonly number[], budget: RequestImageBudget, totalCount = lengths.length, totalBytes = lengths.reduce((sum, bytes) => sum + bytes, 0)): number {
   const maxImages = budget.maxImages && budget.maxImages > 0 ? budget.maxImages : undefined;
   const maxBytes = budget.maxBytes && budget.maxBytes > 0 ? budget.maxBytes : undefined;
   if (maxImages === undefined && maxBytes === undefined) return 0;
-  const total = lengths.reduce((sum, bytes) => sum + bytes, 0);
-  const excessCount = maxImages === undefined ? 0 : Math.max(0, lengths.length - maxImages);
-  const excessBytes = maxBytes === undefined ? 0 : Math.max(0, total - maxBytes);
+  const excessCount = maxImages === undefined ? 0 : Math.max(0, totalCount - maxImages);
+  const excessBytes = maxBytes === undefined ? 0 : Math.max(0, totalBytes - maxBytes);
   if (!excessCount && !excessBytes) return 0;
   const countStep = budget.countQuantum && budget.countQuantum > 0 ? budget.countQuantum : 1;
   const byteStep = budget.byteQuantum && budget.byteQuantum > 0 ? budget.byteQuantum : 1;
@@ -221,37 +231,79 @@ export function imageBudgetPrefix(lengths: readonly number[], budget: RequestIma
   return count;
 }
 
-/** Replace the oldest retained images until the request fits its configured bounds. */
-export function applyImageBudget(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined, budget: RequestImageBudget) {
-  const positions: { i: number; j: number; bytes: number }[] = [];
-  for (let i = 0; i < messages.length; i += 1) {
-    const blocks = imageBlocks(messages[i]);
-    if (!blocks) continue;
-    for (let j = 0; j < blocks.length; j += 1) {
-      const block = blocks[j];
-      if (block.type === "image") positions.push({ i, j, bytes: block.data.length });
+/** Prefer the configured budget, but never evict protected or unrecoverable evidence. */
+export function applyImageBudget(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined, budget: RequestImageBudget, options: {
+  raw?: AgentMessage[];
+  previous?: ReadonlyMap<string, string>;
+  replaceableImageTools?: readonly string[];
+  replaceableReadDirs?: readonly string[];
+} = {}) {
+  let result = messages;
+  let budgetImages = 0, budgetBytes = 0;
+  const offloaded = new Map<string, string>();
+  if (!budget.maxImages && !budget.maxBytes) return { messages, budgetImages, budgetBytes, budgetExceeded: false, offloaded };
+  const raw = options.raw ?? messages;
+  const start = activeTaskStart(raw);
+  let lastProcessed = start - 1;
+  for (let i = start; i < raw.length; i++) {
+    const message = raw[i];
+    if (message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")) lastProcessed = i;
+  }
+  const tools = options.replaceableImageTools ?? [], dirs = options.replaceableReadDirs ?? [];
+  const isRetired = retiredPreviews(raw, start, identify, tools, dirs);
+  const protectedIds = new Set<string>();
+  for (let i = start; i < raw.length; i++) {
+    const message = raw[i];
+    const protect = message.role === "user" || (message.role === "toolResult" && (message.toolName === RECALL_TOOL || message.isError || i > lastProcessed));
+    const group = previewGroup(message, tools, dirs);
+    if (!protect && group === undefined) continue;
+    for (const block of imageBlocks(message) ?? []) {
+      if (block.type !== "image") continue;
+      const id = identify(block);
+      if (id && (protect || !isRetired(i, id))) protectedIds.add(id);
     }
   }
-  // Never strip the last image: a request that carries images keeps its newest evidence.
-  const drop = Math.min(imageBudgetPrefix(positions.map(position => position.bytes), budget), Math.max(0, positions.length - 1));
-  if (drop <= 0) return { messages, budgetImages: 0, budgetBytes: 0 };
-  const result = messages.slice();
-  let budgetImages = 0;
-  let budgetBytes = 0;
-  for (const position of positions.slice(0, drop)) {
-    const blocks = imageBlocks(result[position.i]);
-    if (!blocks) continue;
-    const block = blocks[position.j];
-    if (!block || block.type !== "image") continue;
-    const id = identify(block);
-    if (!id || !recoverable(id)) continue;
-    const text = `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
-    if (block.data.length <= text.length) continue;
-    const content = blocks.slice();
-    content[position.j] = { type: "text", text };
-    result[position.i] = { ...result[position.i], content } as unknown as AgentMessage;
-    budgetImages += 1;
-    budgetBytes += block.data.length;
+  const positions: { i: number; j: number; block: ImageContent }[] = [];
+  let remainingBytes = 0;
+  for (let i = 0; i < messages.length; i++) {
+    const blocks = imageBlocks(messages[i]) ?? [];
+    for (let j = 0; j < blocks.length; j++) {
+      const block = blocks[j];
+      if (block.type !== "image") continue;
+      positions.push({ i, j, block });
+      remainingBytes += block.data.length;
+    }
   }
-  return { messages: result, budgetImages, budgetBytes };
+  let remainingCount = positions.length;
+  const exceeds = () => (budget.maxImages !== undefined && budget.maxImages > 0 && remainingCount > budget.maxImages) ||
+    (budget.maxBytes !== undefined && budget.maxBytes > 0 && remainingBytes > budget.maxBytes);
+  if (!exceeds() && !options.previous?.size) return { messages, budgetImages, budgetBytes, budgetExceeded: false, offloaded };
+  const candidates = positions.slice(0, -1).flatMap(position => {
+    const id = identify(position.block);
+    if (!id || protectedIds.has(id) || !recoverable(id)) return [];
+    const text = imageReference(id);
+    return position.block.data.length > text.length ? [{ ...position, id, text, key: `${position.i}:${position.j}` }] : [];
+  });
+  const replace = ({ i, j, block, id, text, key }: typeof candidates[number]) => {
+    if (result === messages) result = messages.slice();
+    const message = result[i];
+    if (message !== undefined && (message.role === "user" || message.role === "toolResult") && Array.isArray(message.content)) {
+      if (message === messages[i]) result[i] = { ...message, content: message.content.slice() };
+      imageBlocks(result[i])![j] = { type: "text", text };
+      offloaded.set(key, id);
+      remainingCount--;
+      remainingBytes -= block.data.length;
+      budgetImages++;
+      budgetBytes += block.data.length;
+    }
+  };
+  // Keep issued references stable between requests; explicit recall and pending evidence take priority.
+  const eligible = candidates.filter(candidate => {
+    if (options.previous?.get(candidate.key) !== candidate.id) return true;
+    replace(candidate);
+    return false;
+  });
+  const drop = imageBudgetPrefix(eligible.map(position => position.block.data.length), budget, remainingCount, remainingBytes);
+  for (const candidate of eligible.slice(0, drop)) replace(candidate);
+  return { messages: result, budgetImages, budgetBytes, budgetExceeded: exceeds(), offloaded };
 }

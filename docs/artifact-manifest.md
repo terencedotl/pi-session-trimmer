@@ -76,7 +76,7 @@ Each registration accepts:
 
 Register `delete` explicitly only when the program knows the file is disposable and no further local access is needed. Register `upload` only for an authorized export. Register evidence, input files, and uncertain artifacts as `archive`. A new registration for the same path supersedes the earlier registration in the current branch. Re-register after a file has changed; consent for the old content does not apply to new content.
 
-Automatic `delete` is considered only after a successful settled run, when **all** linked images were actually omitted from the final issued model request and none of those IDs remained visible there. A candidate that was retained for cache economics is not sufficient. An explicit recall or a visible duplicate prevents that automatic decision. Tool errors and mismatched preview image IDs are conservatively registered as `archive`. Pi may normalize the image, so an ID computed from a different image representation will not establish a trim match.
+Automatic `delete` is considered only after a successful settled run, when **all** linked images were actually omitted from the final issued model request and none of those IDs remained visible there. A candidate that was retained for cache economics is not sufficient. An explicit recall or a visible duplicate prevents that automatic decision. An image omitted solely to satisfy an optional request image budget is not lifecycle-trimmed for automatic file disposition. Tool errors and mismatched preview image IDs are conservatively registered as `archive`. Pi may normalize the image, so an ID computed from a different image representation will not establish a trim match.
 
 Only existing regular files inside the managed root can be registered. The extension rejects symlinks, invalid paths and unsupported status values, hashes file bytes, and reports registration errors through Pi warnings. It records small registration and settlement-confirmation metadata as append-only custom session entries (not sent to the model), so disk-backed sessions and forks can reconstruct the manifest without rewriting messages.
 
@@ -121,7 +121,7 @@ Example (illustrative values):
 | `files[].status` | string | Exactly one of the three states defined below. |
 | `files[].reason` | string | Descriptive decision reason; not authorization. |
 | `files[].imageIds` | string array | Registered session image IDs. |
-| `files[].contextTrimmed` | boolean | All linked IDs were omitted from the last issued request for a valid active registration at settlement. False when this cannot be established. |
+| `files[].contextTrimmed` | boolean | All linked IDs were omitted by lifecycle trimming from the last issued request for a valid active registration at settlement. Budget-only omissions do not count. False when this cannot be established. |
 
 | Status | Consumer meaning |
 | --- | --- |

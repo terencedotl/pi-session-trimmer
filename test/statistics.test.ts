@@ -10,6 +10,7 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import { fauxAssistantMessage, type ImageContent, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import imageContext from "../src/index.ts";
+import { previewFixtures } from "./fixtures/preview-workflow.ts";
 import { imageId, RECALL_TOOL } from "../src/image-context.ts";
 import { defaultConfig, readTrimConfig, renderStatistics, STATS_ENTRY, type StatsEntryData, type TrimConfig } from "../src/statistics.ts";
 
@@ -490,4 +491,69 @@ test("Pi SDK sends fewer intermediate image bytes across 55 tool calls and recal
   const stats = optimized.entries().at(-1)!.data.stats;
   assert.equal(stats.successfulRecalls, 1);
   console.log(`SDK 60-image workload: ${untrimmed.blocks} → ${trimmed.blocks} blocks; ${untrimmed.bytes} → ${trimmed.bytes} Base64 bytes; ${untrimmed.json} → ${trimmed.json} serialized request bytes; 57 requests each (mock model).`);
+});
+
+
+test("request budget controls actual SDK payloads in batches and preserves recalled and attached images", async t => {
+  const previews = (await previewFixtures()).slice(1, 7);
+  const reference = image;
+  const budget = { maxRequestImages: 3, imageOffloadCountQuantum: 2 };
+  const baseline = await setup(t, undefined, true, { warm: true, previews });
+  const candidate = await setup(t, budget, true, { warm: true, previews });
+  for (const trial of [baseline, candidate]) await trial.session.prompt("Inspect successive images and recall the first one.", { images: [reference] });
+  const visible = (body: string) => [reference, ...previews].flatMap((block, index) => body.includes(block.data) ? [index] : []);
+  assert.deepEqual(candidate.bodies.map(visible), [[0], [0, 1], [0, 1, 2], [0, 3], [0, 3, 4], [0, 5], [0, 5, 6], [0, 1, 6]]);
+  assert.equal(candidate.entries().at(-1)!.data.stats.successfulRecalls, 1);
+  assert.equal(candidate.entries().at(-1)!.data.stats.budgetExceededProjections, 0);
+  const persisted = await readFile(candidate.session.sessionManager.getSessionFile()!, "utf8");
+  assert([reference, ...previews].every(block => persisted.includes(block.data)));
+  const totals = (trial: typeof candidate) => trial.bodies.reduce((sum, body) => sum + [...body.matchAll(/data:image\/[^;"\s]+;base64,([A-Za-z0-9+/=]+)/g)].reduce((bytes, match) => bytes + match[1].length, 0), 0);
+  assert(totals(candidate) < totals(baseline));
+  console.log(`Request budget SDK workflow: ${totals(baseline)} → ${totals(candidate)} Base64 bytes (${candidate.bodies.length} requests each, simulated warm cache).`);
+  await candidate.session.prompt("Finish the previous task.");
+  for (const block of previews.slice(1, 5)) assert(!candidate.bodies.at(-1)!.includes(block.data), "deployed image references must not be restored to keep a stale prefix");
+  const stats = candidate.entries().at(-1)!.data.stats;
+  const actualDeferred = [reference, ...previews].filter(block => candidate.bodies.at(-1)!.includes(block.data)).reduce((sum, block) => sum + block.data.length, 0);
+  assert.equal(stats.deferredBase64Bytes, actualDeferred);
+});
+
+test("request budget overrides an uneconomic lifecycle trim and records the actual warm-cache prefix", async t => {
+  const { session, bodies, entries } = await setup(t, { maxRequestImages: 1, imageOffloadCountQuantum: 1 }, false, { warm: true });
+  await session.prompt("Inspect and collect a long result", { images: [image] });
+  await session.prompt("Inspect the new attachment", { images: [tailImage] });
+  assert.deepEqual(bodies.map(imageCount), [1, 1, 0]);
+  assert.equal(tailImageCount(bodies.at(-1)!), 1);
+  const stats = entries().at(-1)!.data.stats;
+  assert.equal(stats.budgetImages, 1);
+  assert.equal(stats.deferredBase64Bytes, 0);
+  assert.equal(stats.lastCacheDecision?.reason, "request image budget");
+  assert.equal(stats.lastCacheDecision?.budgetApplied, true);
+  await session.prompt("Continue without new images");
+  assert.equal(imageCount(bodies.at(-1)!), 0, "the actual prior reference remains deployed");
+  const finalStats = entries().at(-1)!.data.stats;
+  assert.equal(finalStats.deferredBase64Bytes, tailImageCount(bodies.at(-1)!) * tailImage.data.length);
+});
+
+test("an infeasible budget keeps all new attachments and reports the unmet target", async t => {
+  const { session, bodies, entries } = await setup(t, { cacheAware: false, maxRequestImages: 1 });
+  await session.prompt("Compare both attachments", { images: [image, tailImage] });
+  assert.equal(imageCount(bodies[0]), 1);
+  assert.equal(tailImageCount(bodies[0]), 1);
+  assert.equal(entries()[0].data.stats.budgetExceededProjections, 1);
+  assert.equal(entries()[0].data.stats.budgetImages, 0);
+});
+
+
+test("byte-only request target limits actual SDK Base64 while retaining the newest tool result", async t => {
+  const previews = (await previewFixtures()).slice(1, 6);
+  const limit = image.data.length + Math.max(...previews.map(block => block.data.length));
+  const { session, bodies, entries } = await setup(t, { maxRequestImageBytes: limit, imageOffloadByteQuantum: 1 }, false, { previews });
+  await session.prompt("Inspect these tool images.", { images: [image] });
+  for (const [index, body] of bodies.entries()) {
+    const bytes = [...body.matchAll(/data:image\/[^;"\s]+;base64,([A-Za-z0-9+/=]+)/g)].reduce((sum, match) => sum + match[1].length, 0);
+    assert(bytes <= limit && body.includes(image.data));
+    if (index) assert(body.includes(previews[index - 1].data));
+  }
+  assert(entries().at(-1)!.data.stats.budgetBytes > 0);
+  assert.equal(entries().at(-1)!.data.stats.budgetExceededProjections, 0);
 });
