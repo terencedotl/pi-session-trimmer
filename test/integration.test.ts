@@ -42,7 +42,7 @@ async function runSession(t: TestContext, optimize: boolean, recallImage = false
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: "off" });
   const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager,
     noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
-    extensionFactories: [pi => pi.registerProvider(localModel.provider, { baseUrl: localModel.baseUrl, api: localModel.api, apiKey: "local-fixture", models: [localModel] }), ...(optimize ? [(pi: ExtensionAPI) => imageContext(pi, { configPath: join(agentDir, "image-context-trimmer.json") })] : [])],
+    extensionFactories: [pi => pi.registerProvider(localModel.provider, { baseUrl: localModel.baseUrl, api: localModel.api, apiKey: "local-fixture", models: [localModel] }), ...(optimize ? [(pi: ExtensionAPI) => imageContext(pi, { configPath: join(agentDir, "session-trimmer.json") })] : [])],
   });
   await resourceLoader.reload();
   assert.deepEqual(resourceLoader.getExtensions().errors, []);

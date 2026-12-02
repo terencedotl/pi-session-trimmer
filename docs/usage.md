@@ -19,7 +19,7 @@ Trimmer introduces no external image storage, persistent history edits, or extra
 
 ## Configuration defaults
 
-Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent directory):
+Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent directory):
 
 ```json
 {
@@ -42,15 +42,26 @@ Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent
 
 `cacheAware: false` or a zero byte budget gives bandwidth-first trimming. The assumed horizon is not a forecast. The cumulative budget resets after eligible history is fully trimmed or the cache/session context changes; the statistics remain cumulative. SDK hosts may override `configPath`.
 
-## Session workspace (development checkout)
+## Session workspace
 
-Trimmer creates `~/.pi/agent/image-context-trimmer/sessions/<session-id>/workspace/` when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group (for example `desktop/` and `mobile/`); the agent can choose names and freely create multiple files within a group. Use each group only for disposable iterations of the same view. Keep references, independent pages, comparisons, and deliverables elsewhere. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may supply `previewBaseDir` (the parent of the session-ID directories) when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
+Trimmer creates `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group (for example `desktop/` and `mobile/`); the agent can choose names and freely create multiple files within a group. Use each group only for disposable iterations of the same view. Keep references, independent pages, comparisons, and deliverables elsewhere. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may supply `previewBaseDir` (the parent of the session-ID directories) when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
 
 ## Custom preview tools
 
 Direct-image tools can explicitly opt into disposable preview grouping by including `details: { imageContextTrimmerReplaceablePreviewGroup: "desktop" }` with the returned image. Only use this field when a subsequent iteration can replace the earlier image; choose a stable nonempty group identifier. Groups are isolated per tool, independently of native read groups. Without the declaration, an image retains its ordinary lifecycle. Pending, failed, and parallel batches remain protected, and cache and bandwidth policies still apply.
 
-## Upgrading to 0.7.0
+## Upgrading from pi-image-context-trimmer
+
+The npm name is now `pi-session-trimmer`. Remove the former extension before installing the new package to avoid duplicate context handlers and tool names:
+
+```sh
+pi remove npm:pi-image-context-trimmer
+pi install npm:pi-session-trimmer
+```
+
+The new default config file is `session-trimmer.json`. The former `image-context-trimmer.json` is loaded when the new one is absent. An existing `image-context-trimmer/sessions/` root is retained; Trimmer does not migrate, move, or delete the saved session files. The `configPath` and `previewBaseDir` SDK overrides still take precedence. Legacy event names, recorded entry identifiers, tool group metadata and `/trimmer` remain compatible.
+
+### Earlier upgrades to 0.7.0
 
 Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools` from existing configuration files. These keys are no longer used; other settings remain effective. The old `imageContextTrimmerPreviewGroup` metadata field is not a standalone authorization to replace images and is no longer used. Custom tools should adopt the new field only for disposable previews. No image grouping declaration grants permission to dispose of a physical file.
 
@@ -62,7 +73,7 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 
 ## Artifact paths
 
-`artifactPaths: true` (default) enables the model's `trimmer_update_artifact_paths` tool and the schema-2 path manifest. It is independent of context trimming and requires no external program. An integrating host can use confirmed path lists to select persistence and upload targets. See [artifact integration](artifact-manifest.md#path-manifests-schema-2-development-checkout). Set `artifactPaths: false` to disable the new path interface. Reload the extension after changing settings that determine model tool availability. The legacy opt-in `artifactManifest` schema-1 contract remains available for explicitly registered files outside the new workspace; it is never converted into a schema-2 whitelist.
+`artifactPaths: true` (default) enables the model's `trimmer_update_artifact_paths` tool and the schema-2 path manifest. It is independent of context trimming and requires no external program. An integrating host can use confirmed path lists to select persistence and upload targets. See [artifact integration](artifact-manifest.md#path-manifests-schema-2). Set `artifactPaths: false` to disable the new path interface. Reload the extension after changing settings that determine model tool availability. The legacy opt-in `artifactManifest` schema-1 contract remains available for explicitly registered files outside the new workspace; it is never converted into a schema-2 whitelist.
 
 ## Optional text-result trimming
 

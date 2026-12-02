@@ -4,24 +4,25 @@ import type { AddressInfo } from "node:net";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, type Model } from "@earendil-works/pi-ai";
-import imageContext from "../src/index.ts";
+import imageContext, { resolveTrimmerPaths } from "../src/index.ts";
 import { PATH_TOOL, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
 import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTextResults } from "../src/text-context.ts";
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
 
 type Step = {name: string; args: object} | ((request: string) => {name: string; args: object});
-async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string, vision = false) {
+async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string, vision = false, factory: typeof imageContext | null = imageContext) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "trimmer-lifecycle-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const agentDir = join(cwd, "agent"), configPath = join(agentDir, "config.json");
   await mkdir(agentDir);
   await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...config }));
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
-  const workspace = join(agentDir, "image-context-trimmer", "sessions", manager.getSessionId(), "workspace");
+  const workspace = join(agentDir, "session-trimmer", "sessions", manager.getSessionId(), "workspace");
   const manifestPath = join(workspace, "..", "artifacts.json");
   const bodies: string[] = [];
   const queue: Step[] = [];
@@ -46,7 +47,7 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
   const settingsManager = SettingsManager.inMemory({compaction: {enabled: false}, retry: {enabled: false}, cacheWarming: "off"});
   const loader = new DefaultResourceLoader({cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, additionalExtensionPaths: externalEntry ? [externalEntry] : [], extensionFactories: [
     pi => pi.registerProvider(model.provider, {baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture", models: [model]}),
-    ...(before ? [before] : []), pi => imageContext(pi, {configPath}), ...(after ? [after] : []),
+    ...(before ? [before] : []), ...(factory ? [(pi: ExtensionAPI) => factory(pi, {configPath})] : []), ...(after ? [after] : []),
   ]});
   await loader.reload();
   assert.deepEqual(loader.getExtensions().errors, []);
@@ -273,4 +274,51 @@ if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load with imag
   assert(!final.includes(images[0].data), "The processed image must be replaced.");
   const original = await readFile(f.manager.getSessionFile()!, "utf8");
   for (const image of images) assert(original.includes(image.data));
+});
+
+test("renamed extension honors legacy configuration and keeps existing workspace paths", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "session-trimmer-rename-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const preferred = join(root, "session-trimmer.json"), legacy = join(root, "image-context-trimmer.json");
+  const legacyBase = join(root, "image-context-trimmer", "sessions");
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer", "sessions")});
+  await writeFile(legacy, '{"artifactPaths":false}');
+  await mkdir(legacyBase, {recursive: true});
+  await writeFile(join(legacyBase, "keep.txt"), "existing");
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: legacy, previewBaseDir: legacyBase});
+  await writeFile(preferred, '{}');
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: legacyBase});
+  assert.equal(await readFile(join(legacyBase, "keep.txt"), "utf8"), "existing");
+  assert.deepEqual(resolveTrimmerPaths(root, {configPath: join(root, "custom.json"), previewBaseDir: join(root, "custom")}), {configPath: join(root, "custom.json"), previewBaseDir: join(root, "custom")});
+});
+
+if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", async t => {
+  const previous = (await import(pathToFileURL(process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS!).href)).default as typeof imageContext;
+  const versions = [1, 2, 3].map(n => `version-${n}-historical-document-evidence `.repeat(400));
+  const reference = "independent-document-reference ".repeat(400);
+  const trials = [];
+  for (const [name, factory] of [["no-extension", null], ["0.7.0", previous], ["0.8.0", imageContext]] as const) {
+    const f = await fixture(t, {trimTextResults: true}, undefined, undefined, undefined, false, factory);
+    const group = join(f.workspace, "previews", "document");
+    await mkdir(group, {recursive: true});
+    for (const [i, text] of versions.entries()) await writeFile(join(group, `version-${i+1}.txt`), text);
+    await writeFile(join(f.workspace, "reference.txt"), reference);
+    const final = await f.run(
+      {name: "read", args: {path: join(group, "version-1.txt")}},
+      {name: "read", args: {path: join(f.workspace, "reference.txt")}},
+      {name: "read", args: {path: join(group, "version-2.txt")}},
+      {name: "read", args: {path: join(group, "version-3.txt")}},
+    );
+    assert(final.includes(versions[2]) && final.includes(reference));
+    assert.equal(final.includes(versions[0]), name !== "0.8.0");
+    assert.equal(final.includes(versions[1]), name !== "0.8.0");
+    const original = await readFile(f.manager.getSessionFile()!, "utf8");
+    for (const text of [...versions, reference]) assert(original.includes(text));
+    const required = f.bodies.every((body, i) => (i < 2 || body.includes(reference)) && (i === 0 || body.includes(versions[i >= 4 ? 2 : i >= 3 ? 1 : 0])));
+    assert(required);
+    trials.push({name, requests: f.bodies.length, jsonBytes: f.bodies.reduce((n, b) => n + Buffer.byteLength(b), 0), finalJsonBytes: Buffer.byteLength(final), requiredEvidenceChecks: true, originals: 4});
+  }
+  const results = {date: new Date().toISOString(), scope: "Fixed native read workflow with three explicitly replaceable full text versions and one separate reference; text-only deterministic HTTP/SSE mock, cache awareness disabled. Text trimming opt-in on 0.8.0.", trials};
+  console.log(JSON.stringify(results));
+  if (process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT) await writeFile(process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT, JSON.stringify(results, null, 2) + "\n");
 });

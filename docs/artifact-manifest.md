@@ -1,12 +1,12 @@
 # Artifact manifest integration
 
-## Path manifests (schema 2, development checkout)
+## Path manifests (schema 2)
 
 A session workspace contains task-generated files of any type. Trimmer publishes persistence and upload **requests**, not final sandbox snapshot decisions. The host remains responsible for storage, authorization and restoration.
 
 ### Location and format
 
-The default location is `~/.pi/agent/image-context-trimmer/sessions/<session-id>/`. With SDK option `previewBaseDir`, the configured directory is the parent of the session-ID directories; with a custom `configPath`, the default is relative to that config file. The session-specific structure is:
+The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. With SDK option `previewBaseDir`, the configured directory is the parent of the session-ID directories; with a custom `configPath`, the default is relative to that config file. The session-specific structure is:
 
 ```text
 <session-id>/
@@ -32,7 +32,16 @@ Example (illustrative):
 }
 ```
 
-All list entries are relative to the sibling `workspace/` directory, not the manifest file or the project's working directory. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload.
+All list entries are relative to the sibling `workspace/` directory, not the manifest file or the project's working directory. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload. The table below describes membership after applying the incremental `persist` and `upload` parameters.
+
+| In `persistPaths` | In `uploadPaths` | Persistence request | Upload request | Example |
+| --- | --- | --- | --- | --- |
+| Yes | No | Retain in the restored workspace | None | An editable source script |
+| Yes | Yes | Retain in the restored workspace | Upload if authorized | A final presentation that may be revised |
+| No | Yes | May omit after verified upload and other retention checks | Upload if authorized | A report needed only in external storage |
+| No | No | May omit within the explicitly managed workspace | None | A superseded draft |
+
+The host's required files, user-retention requirements, other sessions, unconfirmed snapshots, and failed or pending uploads take precedence over omission. The lists do not themselves grant deletion or upload authority.
 
 `revision` increases on each atomic replacement, including invalidations. `ready` is true only for an explicitly confirmed, successfully settled task. An empty ready list is an explicit request; a missing or invalid list is not. Paths are validated as existing file or directory entries when added and when confirmed. This interface deliberately does not recursively enumerate or hash directory contents within Trimmer.
 
@@ -64,6 +73,8 @@ A consumer may use the valid persistence list to build a selective snapshot with
 
 ### Legacy compatibility
 
+Existing installations keep the legacy `image-context-trimmer/sessions/` root when present; the plugin falls back to `image-context-trimmer.json` if the new `session-trimmer.json` does not exist. Legacy session entry identifiers and SDK event names are retained so existing consumers and sessions continue to work.
+
 The schema-1 interface below remains opt-in via `artifactManifest`, with its original configured root, directory, explicit file identities, registration mechanism and status semantics. It is separate from the session path manifest. Consumers must choose an appropriate policy and never reinterpret schema 1 as an empty schema-2 list. Do not apply conflicting policies to overlapping paths.
 
 ## Legacy file manifests (schema 1)
@@ -72,7 +83,7 @@ Trimmer provides an opt-in, file-based interface for programs integrating with P
 
 ## Enable
 
-Pi 1.6.0 is the tested host. Add the following to `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent directory or SDK `configPath`). Replace the absolute paths with directories under your control.
+Pi 1.6.0 is the tested host. Add the following to `~/.pi/agent/session-trimmer.json` (or the configured Pi agent directory or SDK `configPath`). Replace the absolute paths with directories under your control.
 
 ```json
 {

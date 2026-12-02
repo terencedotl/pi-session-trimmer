@@ -146,7 +146,7 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
   const percent = s.imageBase64Bytes ? ` (${(100 * s.omittedBase64Bytes / s.imageBase64Bytes).toFixed(1)}%)` : "";
   const box = new Box(1, 1, text => theme.bg("customMessageBg", text));
   const scope = data.scope === "session" ? "Session since load" : data.aborted ? "Task stopped" : "Task";
-  box.addChild(new Text(`${theme.fg("accent", "Image Context Trimmer")} · ${scope}`, 0, 0));
+  box.addChild(new Text(`${theme.fg("accent", "Session Trimmer")} · ${scope}`, 0, 0));
   if (data.scope === "session") box.addChild(new Text(`Trimming: ${data.config.enabled ? "on" : "off"} · Image projection: ${data.bypass ? "bypassed" : "eligible"} · Auto display: ${data.config.display}`, 0, 0));
   box.addChild(new Text(`Image blocks ${s.imageBlocks} → ${s.imageBlocks - s.omittedImages} · ${s.omittedImages} replaced · Base64 omitted ${formatBytes(s.omittedBase64Bytes)}${percent}`, 0, 0));
   if (s.budgetImages > 0) box.addChild(new Text(`Request budget: ${s.budgetImages} image(s) replaced · ${formatBytes(s.budgetBytes)} removed (target ${data.config.maxRequestImages || "off"} images / ${data.config.maxRequestImageBytes ? formatBytes(data.config.maxRequestImageBytes) : "off"})`, 0, 0));

@@ -1,6 +1,6 @@
 {
-  "name": "pi-image-context-trimmer",
-  "version": "0.7.0",
+  "name": "pi-session-trimmer",
+  "version": "0.8.0",
   "type": "module",
   "description": "Trim redundant session context and manage artifact path intents in Pi.",
   "engines": {
@@ -35,18 +35,19 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yoonshilee/pi-image-context-trimmer.git"
+    "url": "git+https://github.com/yoonshilee/pi-session-trimmer.git"
   },
-  "homepage": "https://github.com/yoonshilee/pi-image-context-trimmer#readme",
+  "homepage": "https://github.com/yoonshilee/pi-session-trimmer#readme",
   "bugs": {
-    "url": "https://github.com/yoonshilee/pi-image-context-trimmer/issues"
+    "url": "https://github.com/yoonshilee/pi-session-trimmer/issues"
   },
   "keywords": [
     "pi-package",
     "pi-extension",
     "image-context",
     "context-trimming",
-    "vision"
+    "vision",
+    "session-artifacts"
   ],
   "files": [
     "src",

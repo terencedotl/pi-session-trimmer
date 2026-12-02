@@ -76,7 +76,7 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const configPath = join(agentDir, "image-context-trimmer.json");
+  const configPath = join(agentDir, "session-trimmer.json");
   if (config) await writeFile(configPath, JSON.stringify(config));
   const model: Model<"openai-completions"> = {
     id: "fixture", name: "Fixture", provider: "image-stats-test", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, api: "openai-completions", input: ["text", "image"], reasoning: false,
@@ -200,7 +200,7 @@ test("disabled trimming emits an explanatory card only when images are relevant"
 test("configuration validates display mode and enable flag", async t => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-image-stats-config-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const file = join(cwd, "image-context-trimmer.json");
+  const file = join(cwd, "session-trimmer.json");
   assert.deepEqual(readTrimConfig(file), defaultConfig);
   await writeFile(file, '{"enabled":false}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, enabled: false });

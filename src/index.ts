@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -11,11 +12,20 @@ import { thresholdDeferral } from "./compaction.ts";
 import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
 import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
-export default function imageContext(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string } = {}): void {
-  const configPath = options.configPath ?? join(getAgentDir(), "image-context-trimmer.json");
+export function resolveTrimmerPaths(agentDir: string, options: { configPath?: string; previewBaseDir?: string } = {}) {
+  const preferredConfig = join(agentDir, "session-trimmer.json");
+  const legacyConfig = join(agentDir, "image-context-trimmer.json");
+  const configPath = options.configPath ?? (!existsSync(preferredConfig) && existsSync(legacyConfig) ? legacyConfig : preferredConfig);
+  const legacyBase = join(dirname(configPath), "image-context-trimmer", "sessions");
+  // Keep the existing workspace root so recorded artifact paths still resolve after an upgrade.
+  const previewBaseDir = resolve(options.previewBaseDir ?? (existsSync(legacyBase) ? legacyBase : join(dirname(configPath), "session-trimmer", "sessions")));
+  return { configPath, previewBaseDir };
+}
+
+export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string } = {}): void {
+  const { configPath, previewBaseDir } = resolveTrimmerPaths(getAgentDir(), options);
   let config = { ...defaultConfig };
   try { config = readTrimConfig(configPath); } catch { config.artifactPaths = false; }
-  const previewBaseDir = resolve(options.previewBaseDir ?? join(dirname(configPath), "image-context-trimmer", "sessions"));
   let readPreviewRoot: string | undefined;
   let session = emptyStatistics();
   let task: TrimStatistics | undefined;
@@ -86,7 +96,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       config = readTrimConfig(configPath);
     } catch (error) {
       config = { ...defaultConfig, artifactPaths: false };
-      ctx.ui.notify(`Invalid image-context-trimmer.json; using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
+      ctx.ui.notify(`Invalid Session Trimmer config (${configPath}); using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
   const workspace = trackWorkspace(pi, previewBaseDir, () => config.enabled || config.artifactPaths, () => config.artifactPaths);
@@ -294,7 +304,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
         ctx.ui.notify(`Context trimming: ${action}. Artifact path management is unchanged.`, "info");
       } else if (action === "display summary" || action === "display on" || action === "display off") {
         config.display = action === "display off" ? "off" : "summary";
-        ctx.ui.notify(`Image context trimmer automatic cards: ${config.display}.`, "info");
+        ctx.ui.notify(`Session Trimmer automatic cards: ${config.display}.`, "info");
       } else if (action === "status") {
         appendStats("session", session, { bypass: whyBypassed(ctx) });
       } else {

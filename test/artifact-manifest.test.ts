@@ -56,7 +56,7 @@ for (const budgetOnly of [false, true]) test(`real Pi SDK: ${budgetOnly ? "budge
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const configPath = join(agentDir, "image-context-trimmer.json");
+  const configPath = join(agentDir, "session-trimmer.json");
   await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...(budgetOnly ? { maxRequestImages: 2, imageOffloadCountQuantum: 1 } : {}), artifactManifest: { root: cwd, directory, tools: ["preview"] } }));
   const eventBus = createEventBus();
   const model: Model<"openai-completions"> = { id: "fixture", name: "Fixture", api: "openai-completions", provider: "artifact-fixture", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 };

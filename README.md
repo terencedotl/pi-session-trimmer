@@ -1,4 +1,4 @@
-# pi-image-context-trimmer
+# pi-session-trimmer
 
 English | [简体中文](README_zh.md)
 
@@ -7,10 +7,10 @@ Trim redundant Pi context while preserving evidence and session artifact retenti
 ## Installation
 
 ```sh
-pi install npm:pi-image-context-trimmer
+pi install npm:pi-session-trimmer
 ```
 
-Released npm: `0.7.0` · Pi 1.6.0+ · Node.js 22.19.0+. Session path and text-result features below are development features. [Compatibility](docs/usage.md#compatibility).
+Version `0.8.0` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
 
 ## Features
 
@@ -28,9 +28,9 @@ Works without additional configuration. Run `/trimmer status` to view statistics
 
 ## Benchmark
 
-![Default-configuration preview benchmark: no extension, 0.6.0, and 0.7.0](assets/benchmark-comparison.svg)
+![0.8.0 benchmark: no extension, 0.7.0 and 0.8.0](assets/benchmark-comparison.svg)
 
-Released v0.7.0: local Pi 1.6.0 mock workflow (2026-12-02): **16.81% less cold-cache Base64** than default v0.6.0, with **71/71** required-image checks passed per trial. Simulated warm-cache Base64 was unchanged. These are serialized-request measurements, not billing or real-model results. [Benchmark details](docs/benchmarks.md).
+Local Pi 1.6.0 mock workflows (2026-12-02): **16.81% less cold-cache image Base64** than no extension, unchanged from 0.7.0; simulated warm-cache Base64 is unchanged. Opt-in text trimming reduces cumulative JSON bytes by **18.66%** versus 0.7.0. All required evidence checks passed. [Benchmark details](docs/benchmarks.md).
 
 ## Contributing
 

@@ -1,4 +1,4 @@
-# pi-image-context-trimmer
+# pi-session-trimmer
 
 [English](README.md) | 简体中文
 
@@ -7,10 +7,10 @@
 ## 安装
 
 ```sh
-pi install npm:pi-image-context-trimmer
+pi install npm:pi-session-trimmer
 ```
 
-npm 已发布版本：`0.7.0` · Pi 1.6.0+ · Node.js 22.19.0+。下文的路径清单和文本结果裁剪属于开发版本功能。[兼容性（英文）](docs/usage.md#compatibility)。
+版本 `0.8.0` · Pi 1.6.0+ · Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
 
 ## 核心功能
 
@@ -28,9 +28,9 @@ npm 已发布版本：`0.7.0` · Pi 1.6.0+ · Node.js 22.19.0+。下文的路径
 
 ## 基准测试
 
-![默认配置预览基准：无插件、0.6.0 与 0.7.0](assets/benchmark-comparison.svg)
+![0.8.0 对照基准：无插件、0.7.0 和 0.8.0](assets/benchmark-comparison.svg)
 
-已发布 v0.7.0：2026-12-02，Pi 1.6.0 本机模拟工作流：默认配置相比 v0.6.0，冷缓存 Base64 减少 **16.81%**，每组均通过 **71/71** 项必要图片检查。模拟热缓存 Base64 不变。以上为序列化请求测量，不代表账单或真实模型效果。[详细测试结果（英文）](docs/benchmarks.md)。
+Pi 1.6.0 本机模拟工作流（2026-12-02）：冷缓存图片 Base64 相比无插件减少 **16.81%**，与 0.7.0 一致；模拟热缓存保持不变。可选文本裁剪工作流相比 0.7.0 累计 JSON 请求字节减少 **18.66%**。全部必要证据检查通过。[详细测试结果（英文）](docs/benchmarks.md)。
 
 ## 参与贡献
 

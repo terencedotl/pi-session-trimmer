@@ -1,4 +1,4 @@
-# pi-image-context-trimmer
+# pi-session-trimmer
 
 ## README scope
 
