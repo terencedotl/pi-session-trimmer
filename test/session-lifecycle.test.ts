@@ -11,9 +11,10 @@ import { fauxAssistantMessage, type Model } from "@earendil-works/pi-ai";
 import imageContext from "../src/index.ts";
 import { PATH_TOOL, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
 import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTextResults } from "../src/text-context.ts";
+import { previewFixtures } from "./fixtures/preview-workflow.ts";
 
 type Step = {name: string; args: object} | ((request: string) => {name: string; args: object});
-async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string) {
+async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string, vision = false) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "trimmer-lifecycle-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const agentDir = join(cwd, "agent"), configPath = join(agentDir, "config.json");
@@ -41,7 +42,7 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const model: Model<"openai-completions"> = { id: "fixture", name: "Fixture", provider: "lifecycle-fixture", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, api: "openai-completions", input: ["text"], reasoning: false, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}, contextWindow: 128000, maxTokens: 4096 };
+  const model: Model<"openai-completions"> = { id: "fixture", name: "Fixture", provider: "lifecycle-fixture", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, api: "openai-completions", input: vision ? ["text", "image"] : ["text"], reasoning: false, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}, contextWindow: 128000, maxTokens: 4096 };
   const settingsManager = SettingsManager.inMemory({compaction: {enabled: false}, retry: {enabled: false}, cacheWarming: "off"});
   const loader = new DefaultResourceLoader({cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, additionalExtensionPaths: externalEntry ? [externalEntry] : [], extensionFactories: [
     pi => pi.registerProvider(model.provider, {baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture", models: [model]}),
@@ -259,4 +260,17 @@ if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load in artifa
   assert.deepEqual(snapshot.persistPaths, ["deliverable.txt"]);
   assert.deepEqual(snapshot.uploadPaths, ["deliverable.txt"]);
   assert(!f.bodies.at(-1)!.includes("Context result reference"));
+});
+
+if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load with image trimming", async t => {
+  const images = (await previewFixtures()).slice(0, 2);
+  const f = await fixture(t, {compactionGuard: false}, undefined, undefined, process.env.TRIMMER_COMPAT_ENTRY, true);
+  const group = join(f.workspace, "previews", "slide");
+  await mkdir(group);
+  for (const [i, image] of images.entries()) await writeFile(join(group, `${i}.png`), Buffer.from(image.data, "base64"));
+  const final = await f.run({name: "read", args: {path: join(group, "0.png")}}, {name: "read", args: {path: join(group, "1.png")}});
+  assert(final.includes(images[1].data), "The latest image must reach the model.");
+  assert(!final.includes(images[0].data), "The processed image must be replaced.");
+  const original = await readFile(f.manager.getSessionFile()!, "utf8");
+  for (const image of images) assert(original.includes(image.data));
 });
