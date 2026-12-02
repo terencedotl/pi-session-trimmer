@@ -6,7 +6,7 @@ A session workspace contains task-generated files of any type. Trimmer publishes
 
 ### Location and format
 
-The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. With SDK option `previewBaseDir`, the configured directory is the parent of the session-ID directories; with a custom `configPath`, the default is relative to that config file. The session-specific structure is:
+The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. Set `workspaceBaseDir` in `session-trimmer.json` to an absolute directory for CLI/RPC use; an explicit SDK `previewBaseDir` overrides it. Both designate the parent of the session-ID directories. With a custom `configPath` and no base override, the default is relative to that config file. The selected base contains both generated files and the schema-2 manifest, independently of Pi's conversation history or the legacy schema-1 manifest settings. The session-specific structure is:
 
 ```text
 <session-id>/
@@ -73,7 +73,7 @@ A consumer may use the valid persistence list to build a selective snapshot with
 
 ### Legacy compatibility
 
-Existing installations keep the legacy `image-context-trimmer/sessions/` root when present; the plugin falls back to `image-context-trimmer.json` if the new `session-trimmer.json` does not exist. Legacy session entry identifiers and SDK event names are retained so existing consumers and sessions continue to work.
+Existing installations keep the legacy `image-context-trimmer/sessions/` root when present unless a base is explicitly configured; the plugin falls back to `image-context-trimmer.json` if the new `session-trimmer.json` does not exist. Legacy session entry identifiers and SDK event names are retained so existing consumers and sessions continue to work.
 
 The schema-1 interface below remains opt-in via `artifactManifest`, with its original configured root, directory, explicit file identities, registration mechanism and status semantics. It is separate from the session path manifest. Consumers must choose an appropriate policy and never reinterpret schema 1 as an empty schema-2 list. Do not apply conflicting policies to overlapping paths.
 

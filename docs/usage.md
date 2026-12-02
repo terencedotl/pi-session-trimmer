@@ -44,7 +44,17 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
 
 ## Session workspace
 
-Trimmer creates `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group (for example `desktop/` and `mobile/`); the agent can choose names and freely create multiple files within a group. Use each group only for disposable iterations of the same view. Keep references, independent pages, comparisons, and deliverables elsewhere. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may supply `previewBaseDir` (the parent of the session-ID directories) when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
+To set an independent workspace location, add the optional absolute path `workspaceBaseDir` to `session-trimmer.json`:
+
+```json
+{
+  "workspaceBaseDir": "/sandbox/artifacts/sessions"
+}
+```
+
+The configured directory is the parent of the per-session directories, containing `<session-id>/workspace/` and `<session-id>/artifacts.json`. This works with the Pi CLI and RPC mode without changing `PI_CODING_AGENT_DIR` or Pi's session history directory. An explicit SDK `previewBaseDir` takes precedence, followed by `workspaceBaseDir`, then the existing legacy/default location. Omit the setting to preserve the default behavior. Use an absolute, writable directory visible inside the agent's filesystem; restart or reload the extension after changing it. Changing the location does not migrate existing files; use the same base when resuming a session.
+
+Without a base override, Trimmer creates `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` (or uses the retained legacy base) when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group (for example `desktop/` and `mobile/`); the agent can choose names and freely create multiple files within a group. Use each group only for disposable iterations of the same view. Keep references, independent pages, comparisons, and deliverables elsewhere. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may override the configured base with `previewBaseDir` when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
 
 ## Custom preview tools
 
@@ -59,7 +69,7 @@ pi remove npm:pi-image-context-trimmer
 pi install npm:pi-session-trimmer
 ```
 
-The new default config file is `session-trimmer.json`. The former `image-context-trimmer.json` is loaded when the new one is absent. An existing `image-context-trimmer/sessions/` root is retained; Trimmer does not migrate, move, or delete the saved session files. The `configPath` and `previewBaseDir` SDK overrides still take precedence. Legacy event names, recorded entry identifiers, tool group metadata and `/trimmer` remain compatible.
+The new default config file is `session-trimmer.json`. The former `image-context-trimmer.json` is loaded when the new one is absent. When no base is explicitly configured, an existing `image-context-trimmer/sessions/` root is retained; Trimmer does not migrate, move, or delete the saved session files. The `configPath` and `previewBaseDir` SDK overrides still take precedence. Legacy event names, recorded entry identifiers, tool group metadata and `/trimmer` remain compatible.
 
 ### Earlier upgrades to 0.7.0
 

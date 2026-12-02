@@ -100,7 +100,7 @@ function recordedPaths(ctx: ExtensionContext, workspace: SessionWorkspace) {
   return { current, protectedPaths };
 }
 
-export function trackWorkspace(pi: ExtensionAPI, base: string, useWorkspace: () => boolean, usePaths: () => boolean) {
+export function trackWorkspace(pi: ExtensionAPI, getBase: () => string, useWorkspace: () => boolean, usePaths: () => boolean) {
   let active: { ctx: ExtensionContext; workspace: SessionWorkspace; revision?: number; ready: boolean; usable: boolean } | undefined;
   let paths = emptyPaths();
   let protectedPaths: string[] = [];
@@ -137,7 +137,7 @@ export function trackWorkspace(pi: ExtensionAPI, base: string, useWorkspace: () 
     paths = emptyPaths(); protectedPaths = []; reset();
     if (!useWorkspace()) return;
     try {
-      const workspace = createWorkspace(base, ctx.sessionManager.getSessionId());
+      const workspace = createWorkspace(getBase(), ctx.sessionManager.getSessionId());
       active = { ctx, workspace, ready: false, usable: true };
       // Invalidate an existing ready snapshot even if restoring the session records fails.
       publish(false);

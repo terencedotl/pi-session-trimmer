@@ -99,7 +99,8 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       ctx.ui.notify(`Invalid Session Trimmer config (${configPath}); using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
-  const workspace = trackWorkspace(pi, previewBaseDir, () => config.enabled || config.artifactPaths, () => config.artifactPaths);
+  const workspace = trackWorkspace(pi, () => options.previewBaseDir === undefined ? config.workspaceBaseDir ?? previewBaseDir : previewBaseDir,
+    () => config.enabled || config.artifactPaths, () => config.artifactPaths);
   pi.on("tool_result", (event, ctx) => {
     const root = workspace.workspace?.previews;
     if (!root || event.toolName !== "read" || event.isError || event.parentToolCallId ||

@@ -218,7 +218,7 @@ test("path state survives session restart, protects inactive branches and isolat
     let tool: any;
     const pi = {on: (name: string, fn: Function) => hooks.set(name, [...hooks.get(name) ?? [], fn]), registerTool: (value: any) => { tool = value; }, appendEntry: (type: string, data: unknown) => manager.appendCustomEntry(type, data), getActiveTools: () => [PATH_TOOL]} as unknown as ExtensionAPI;
     const ctx = {sessionManager: manager, ui: {notify: (message: string) => assert.fail(message)}} as unknown as ExtensionContext;
-    const tracker = trackWorkspace(pi, root, () => true, () => true);
+    const tracker = trackWorkspace(pi, () => root, () => true, () => true);
     const fire = (name: string, event: object = {}) => { for (const fn of hooks.get(name) ?? []) fn(event, ctx); };
     fire("session_start");
     const workspace = tracker.workspace!;
@@ -321,4 +321,24 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
   const results = {date: new Date().toISOString(), scope: "Fixed native read workflow with three explicitly replaceable full text versions and one separate reference; text-only deterministic HTTP/SSE mock, cache awareness disabled. Text trimming opt-in on 0.8.0.", trials};
   console.log(JSON.stringify(results));
   if (process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT) await writeFile(process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT, JSON.stringify(results, null, 2) + "\n");
+});
+
+for (const sdkOverride of [false, true]) test(`custom workspace root: ${sdkOverride ? "SDK option takes precedence" : "JSON config controls generated files and manifest"}`, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-custom-base-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const configuredBase = join(root, "configured"), sdkBase = join(root, "sdk");
+  const factory: typeof imageContext = sdkOverride ? (pi, options) => imageContext(pi, {...options, previewBaseDir: sdkBase}) : imageContext;
+  const f = await fixture(t, {enabled: false, workspaceBaseDir: configuredBase}, undefined, undefined, undefined, false, factory);
+  const targetBase = sdkOverride ? sdkBase : configuredBase;
+  const sessionDir = join(targetBase, f.manager.getSessionId());
+  const workspace = join(sessionDir, "workspace");
+  await writeFile(join(workspace, "deliverable.txt"), "deliverable");
+  const request = await f.run(paths({persist: {add: ["deliverable.txt"]}, upload: {add: ["deliverable.txt"]}, confirm: true}));
+  assert(request.includes(workspace));
+  const manifest: PathManifest = JSON.parse(await readFile(join(sessionDir, "artifacts.json"), "utf8"));
+  assert.equal(manifest.ready, true);
+  assert.deepEqual(manifest.persistPaths, ["deliverable.txt"]);
+  assert.deepEqual(manifest.uploadPaths, ["deliverable.txt"]);
+  await assert.rejects(f.manifest());
+  if (sdkOverride) await assert.rejects(readFile(join(configuredBase, f.manager.getSessionId(), "artifacts.json")));
 });

@@ -202,6 +202,13 @@ test("configuration validates display mode and enable flag", async t => {
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const file = join(cwd, "session-trimmer.json");
   assert.deepEqual(readTrimConfig(file), defaultConfig);
+  const workspaceBaseDir = join(cwd, "artifacts");
+  await writeFile(file, JSON.stringify({ workspaceBaseDir }));
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, workspaceBaseDir });
+  for (const value of ["relative/path", "", null, 1, "bad\0path"]) {
+    await writeFile(file, JSON.stringify({ workspaceBaseDir: value }));
+    assert.throws(() => readTrimConfig(file), /workspaceBaseDir must be an absolute directory path/);
+  }
   await writeFile(file, '{"enabled":false}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, enabled: false });
   await writeFile(file, '{"enabled":"false"}');
