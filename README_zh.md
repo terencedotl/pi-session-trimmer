@@ -10,7 +10,7 @@
 pi install npm:pi-session-trimmer
 ```
 
-版本 `0.8.1` · Pi 1.6.0+ · Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
+版本 `1.0.0` · Pi 1.6.0+ · Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
 
 ## 核心功能
 
@@ -28,9 +28,9 @@ pi install npm:pi-session-trimmer
 
 ## 基准测试
 
-![0.8.1 对照基准：无插件、0.8.0 和 0.8.1](assets/benchmark-comparison.svg)
+![1.0.0 对照基准：无插件、0.8.1 和 1.0.0](assets/benchmark-comparison.svg)
 
-Pi 1.6.0 本机模拟工作流（2026-12-02）：默认图片及可选文本裁剪的请求字节与 0.8.0 一致。相比无插件，冷缓存图片 Base64 减少 **16.81%**，可选文本工作流累计 JSON 减少 **17.27%**。全部必要证据检查通过。[详细测试结果（英文）](docs/benchmarks.md)。
+Pi 1.6.0 本机模拟工作流（2026-12-02）：默认图片及可选文本裁剪的请求字节与 0.8.1 一致。相比无插件，冷缓存图片 Base64 减少 **16.81%**，可选文本工作流累计 JSON 减少 **17.27%**。全部必要证据检查通过。[详细测试结果（英文）](docs/benchmarks.md)。
 
 ## 参与贡献
 
