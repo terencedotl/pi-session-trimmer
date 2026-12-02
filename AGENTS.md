@@ -1,5 +1,9 @@
 # pi-session-trimmer
 
+## Documentation scope
+
+Keep internal development notes, design discussions, investigation logs, and implementation progress records in the coordinating Home repository, not in this open-source project or its distribution artifacts. Public documentation describes current verified behavior, integration, contribution workflows, release information, and reproducible benchmark results. Do not copy internal notes or private Home paths into public documentation.
+
 ## README scope
 
 Treat `README.md` and `README_zh.md` as a quick-start page, not a reference manual. Keep the same section order, features, commands, compatibility, version, and benchmark claims in both languages; link them at the top.
