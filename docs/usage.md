@@ -4,7 +4,7 @@
 
 ## Compatibility
 
-Requires Pi with `context_with_system` (tested with 1.6.0). Supports vision-capable stateless `openai-completions`, `openai-responses`, and `anthropic-messages` APIs. SDK hosts explicitly using `openai-codex-responses` over SSE can load `pi => imageContext(pi, { codexTransport: "sse" })` through `extensionFactories`. Native incremental/WebSocket transports and sessions without the recall tool are bypassed. Core-only hosts must integrate the context transformation and image lookup from `src/image-context.ts` themselves.
+Requires Pi with `context_with_system` (tested with 1.6.0). Image trimming supports vision-capable stateless `openai-completions`, `openai-responses`, and `anthropic-messages` APIs. SDK hosts explicitly using `openai-codex-responses` over SSE can load `pi => imageContext(pi, { codexTransport: "sse" })` through `extensionFactories`. Native incremental/WebSocket transports and sessions without the recall tool are bypassed. Core-only hosts must integrate the context transformation and image lookup from `src/image-context.ts` themselves.
 
 Node.js 22.19.0 or later is required. For a local source checkout, see [Contributing](../CONTRIBUTING.md).
 
@@ -13,7 +13,7 @@ Node.js 22.19.0 or later is required. For a local source checkout, see [Contribu
 - Exact image duplicates and eligible completed-task images become recoverable SHA-256 references. `recall_context_image` restores the original from the current session branch.
 - Cache-aware trimming compares ordered content-block prefixes, estimated cache-rebuild costs, and future read savings, including projected pricing tiers. Inspired by [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/097fad0105181dd93003eb4948a0d649a550bfe2/src/sol-pi/extensions/online-context-compact/economics.ts).
 - Per-request and cumulative deferred-Base64 budgets constrain cache deferral; context-window pressure can override deferral.
-- Automatic threshold compaction may be deferred when the trimmed context safely fits. Manual compaction and overflow recovery are unchanged.
+- When `compactionGuard: true`, automatic threshold compaction may be deferred when the trimmed context safely fits. Manual compaction and overflow recovery are unchanged.
 
 Trimmer introduces no external image storage, persistent history edits, or extra summarization requests. Single-image resizing remains Pi's responsibility (`inputLimits.images.resize`).
 
@@ -29,7 +29,9 @@ Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent
   "cacheHorizonRequests": 4,
   "maxDeferredBase64Bytes": 1048576,
   "maxCumulativeDeferredBase64Bytes": 4194304,
-  "compactionGuard": true,
+  "compactionGuard": false,
+  "artifactPaths": true,
+  "trimTextResults": false,
   "maxRequestImages": 0,
   "maxRequestImageBytes": 0,
   "imageOffloadCountQuantum": 5,
@@ -40,9 +42,9 @@ Defaults in `~/.pi/agent/image-context-trimmer.json` (or the configured Pi agent
 
 `cacheAware: false` or a zero byte budget gives bandwidth-first trimming. The assumed horizon is not a forecast. The cumulative budget resets after eligible history is fully trimmed or the cache/session context changes; the statistics remain cumulative. SDK hosts may override `configPath`.
 
-## Native preview workspace
+## Session workspace (development checkout)
 
-For native tools, Trimmer creates `~/.pi/agent/image-context-trimmer/sessions/<session-id>/previews/` when an eligible run starts with `read` enabled, and gives the agent the actual path in the system prompt. Each first-level subdirectory is a separate replaceable preview group (for example `desktop/` and `mobile/`); the agent can choose names and freely create multiple files within a group. Use each group only for disposable iterations of the same view. Keep references, independent pages, comparisons, and deliverables elsewhere. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may supply `previewBaseDir` (the parent of the session-ID directories) when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory.
+Trimmer creates `~/.pi/agent/image-context-trimmer/sessions/<session-id>/workspace/` when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group (for example `desktop/` and `mobile/`); the agent can choose names and freely create multiple files within a group. Use each group only for disposable iterations of the same view. Keep references, independent pages, comparisons, and deliverables elsewhere. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may supply `previewBaseDir` (the parent of the session-ID directories) when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
 
 ## Custom preview tools
 
@@ -58,16 +60,45 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 
 `imageOffloadCountQuantum` and `imageOffloadByteQuantum` batch additional replacements to reduce frequent prompt-prefix changes. Issued references remain stable across successful requests in the same loaded context unless an image becomes protected; branch, model or session changes reset the policy. For example, set `maxRequestImages` to `20` and `maxRequestImageBytes` to `10485760` (10 MiB of Base64 content). The budget can override cache deferral, so smaller requests do not necessarily cost less. Both targets are off by default.
 
-## Artifact manifests
+## Artifact paths
 
-Enable `artifactManifest` with dedicated absolute root and manifest directory paths, and explicitly register the managed files through a shared Pi event bus or allowlisted tool result metadata. See the [integration reference](artifact-manifest.md) for the versioned JSON contract, registration examples, session isolation, readiness checks and consumer responsibilities. A budget-only image omission does not establish automatic file deletion eligibility.
+`artifactPaths: true` (default) enables the model's `trimmer_update_artifact_paths` tool and the schema-2 path manifest. It is independent of context trimming and requires no external program. An integrating host can use confirmed path lists to select persistence and upload targets. See [artifact integration](artifact-manifest.md#path-manifests-schema-2-development-checkout). Set `artifactPaths: false` to disable the new path interface. Reload the extension after changing settings that determine model tool availability. The legacy opt-in `artifactManifest` schema-1 contract remains available for explicitly registered files outside the new workspace; it is never converted into a schema-2 whitelist.
+
+## Optional text-result trimming
+
+Set `trimTextResults: true` to replace explicitly replaceable historical **text-only** results with references. Native full reads from the same first-level group under `workspace/previews/` may replace older processed batches; partial/truncated reads, failures, unrelated groups, mixed image/text results and the newest parallel batch remain intact. Custom tools may declare `details: { imageContextTrimmerReplaceableTextGroup: "document" }` when successive results truly replace each other.
+
+`trimmer_recall_context_result` recalls the exact stored historical text rather than reading the current file path. No original session messages are rewritten. Text trimming works with supported stateless APIs even on text-only models. With cache awareness enabled, observed cache reads or writes defer new text replacements; already-issued eligible references remain stable. This conservative policy is not a cost estimator. Statistics report the net UTF-8 text bytes omitted, not tokens or actual billing.
+
+## Other context-management extensions
+
+Use **artifact-only mode** alongside a plugin that manages the whole context:
+
+```json
+{
+  "enabled": false,
+  "artifactPaths": true,
+  "trimTextResults": false,
+  "compactionGuard": false
+}
+```
+
+This keeps the workspace and path tool while disabling Trimmer's request transformations and native compaction intervention. `/trimmer off` disables context trimming for the current loaded session, not path management. `compactionGuard` is off by default to avoid competing with other summary or compaction handlers.
+
+| Extension / mechanism | Integration guidance |
+| --- | --- |
+| [pi-clm](https://github.com/lolipopshock/pi-clm), [billion-context](https://github.com/ranxianglei/billion-context) | Prefer artifact-only mode when the other system owns the projected request. |
+| [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/main/docs/compatibility.md), [pi-condense](https://github.com/jjuraszek/pi-condense), [context-mode](https://github.com/mksglu/context-mode) | Text-result trimming overlaps observation or output reduction; keep it off. Use artifact-only mode for the most conservative integration. |
+| [pi-tuck](https://github.com/galyavin/pi-tuck), [pi-blackhole](https://github.com/k0valik/pi-blackhole), [pi-compact](https://github.com/DanielusG/pi-compact) | Keep Trimmer's compaction guard off when another extension owns native compaction. |
+
+Pi 1.6.0 applies ordinary context handlers before context-with-system handlers, and runs handlers of each kind in extension load order. Text projection requires an exact unchanged result from the active session branch; it does not overwrite an earlier transform's replacement. Another extension running later can still modify Trimmer's output. This is not a universal compatibility guarantee or a combined cache-cost estimate. Do not enable competing text or compaction policies merely because both extensions load. No package-name detection or external-plugin dependency is used.
 
 ## Commands and statistics
 
 | Command | Effect |
 |---|---|
-| `/trimmer status` | Show cumulative statistics since load. |
-| `/trimmer on` / `off` | Enable/disable trimming. |
+| `/trimmer status` | Show cumulative statistics since load (image and experimental text projections). |
+| `/trimmer on` / `off` | Enable/disable context trimming; artifact paths remain independent. |
 | `/trimmer display summary` / `display off` | Enable/disable automatic task cards. |
 
-Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, image recalls, reported token usage/cache-read ratio, estimated break-even, deferred bytes, and compactions. Cards never enter the model context. Commands apply to the loaded session; they do not edit the config file.
+Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, image/text recalls, reported token usage/cache-read ratio, estimated break-even, deferred bytes, and compactions. Cards never enter the model context. Commands apply to the loaded session; they do not edit the config file.

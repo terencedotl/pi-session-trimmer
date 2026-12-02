@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -19,12 +19,12 @@ export async function previewFixtures(): Promise<ImageContent[]> {
 }
 
 export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false, nativeOnly = false, expectWorkspace = strict, forcePrompt = false, overrideRoot = false) {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-preview-groups-"));
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), "pi-preview-groups-")));
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
   const previewBaseDir = overrideRoot ? join(cwd, "workspace") : join(agentDir, "image-context-trimmer", "sessions");
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
-  const root = join(previewBaseDir, manager.getSessionId(), "previews");
+  const root = join(previewBaseDir, manager.getSessionId(), "workspace", "previews");
   const configPath = join(agentDir, "image-context-trimmer.json");
   await writeFile(configPath, JSON.stringify({ display: "off", ...config }));
   for (const [n, image] of images.entries()) await writeFile(join(cwd, input(n)), Buffer.from(image.data, "base64"));

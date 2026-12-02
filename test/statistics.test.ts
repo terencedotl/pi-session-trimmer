@@ -389,7 +389,7 @@ test("Pi threshold compaction is deferred when historical image trimming restore
   await withoutGuard.session.prompt("Continue without images");
   assert.equal(withoutGuard.bodies.length, 2, "native compaction makes one summary request and one normal request");
   assert(withoutGuard.session.sessionManager.getBranch().some(entry => entry.type === "compaction"));
-  const { session, bodies, entries } = await setup(t, undefined, false, { seed, contextWindow: 2400, reserveTokens: 500 });
+  const { session, bodies, entries } = await setup(t, { compactionGuard: true }, false, { seed, contextWindow: 2400, reserveTokens: 500 });
   await session.prompt("Continue without images");
   assert.equal(bodies.length, 1, "no extra summary provider request");
   assert.equal(imageCount(bodies[0]), 0);
@@ -413,7 +413,7 @@ test("native threshold guard ignores usage invalidated by a persisted context ed
   ]).flat() as Parameters<SessionManager["appendMessage"]>[0][];
   const options = { seed, seedEdit: { index: 6, replacement: { content: [image, { type: "text" as const, text: "Updated context" }] } }, contextWindow: 2400, reserveTokens: 500 };
   const native = await setup(t, { compactionGuard: false }, false, options);
-  const guarded = await setup(t, undefined, false, options);
+  const guarded = await setup(t, { compactionGuard: true }, false, options);
   await native.session.prompt("Continue without images");
   await guarded.session.prompt("Continue without images");
   assert.equal(native.bodies.length, 2);

@@ -107,24 +107,27 @@ function inspectFile(root: string, directory: string, path: string): Pick<Regist
   } finally { closeSync(fd); }
 }
 
-function readRevision(path: string, sessionId: string): number {
+function readRevision(path: string, sessionId: string, schemaVersion: number): number {
   let data: unknown;
-  try { data = JSON.parse(readFileSync(path, "utf8")); }
+  try {
+    if (!lstatSync(path).isFile() || realpathSync(path) !== path) throw new Error("Artifact manifest must be a regular file without symlinks.");
+    data = JSON.parse(readFileSync(path, "utf8"));
+  }
   catch (error) { if (missing(error)) return 0; throw error; }
   const record = object(data);
-  if (record?.schemaVersion !== 1 || record.sessionId !== sessionId || typeof record.revision !== "number" ||
-      !Number.isSafeInteger(record.revision) || record.revision < 1 || record.revision >= Number.MAX_SAFE_INTEGER || typeof record.ready !== "boolean" || !Array.isArray(record.files)) {
+  if (record?.schemaVersion !== schemaVersion || record.sessionId !== sessionId || typeof record.revision !== "number" ||
+      !Number.isSafeInteger(record.revision) || record.revision < 1 || record.revision >= Number.MAX_SAFE_INTEGER || typeof record.ready !== "boolean" || (schemaVersion === 1 ? !Array.isArray(record.files) : !Array.isArray(record.persistPaths) || !Array.isArray(record.uploadPaths))) {
     throw new Error("Invalid or incompatible artifact manifest.");
   }
   return record.revision;
 }
 
-function writeSnapshot(path: string, snapshot: ArtifactManifest, expected?: number): number {
+export function writeSnapshot<T extends { schemaVersion: number; sessionId: string; revision: number; ready: boolean }>(path: string, snapshot: T, expected?: number): number {
   const lock = path + ".lock";
   const fd = openSync(lock, "wx", 0o600);
   const temp = path + "." + randomUUID() + ".tmp";
   try {
-    const revision = readRevision(path, snapshot.sessionId);
+    const revision = readRevision(path, snapshot.sessionId, snapshot.schemaVersion);
     if (expected !== undefined && revision !== expected) throw new Error("Artifact manifest was changed by another writer.");
     snapshot.revision = revision + 1;
     writeFileSync(temp, JSON.stringify(snapshot, null, 2) + "\n", { flag: "wx", mode: 0o600, flush: true });

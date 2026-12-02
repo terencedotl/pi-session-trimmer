@@ -2,7 +2,7 @@
   "name": "pi-image-context-trimmer",
   "version": "0.7.0",
   "type": "module",
-  "description": "Reduce repeated image uploads in stateless Pi conversations.",
+  "description": "Trim redundant session context and manage artifact path intents in Pi.",
   "engines": {
     "node": ">=22.19.0"
   },

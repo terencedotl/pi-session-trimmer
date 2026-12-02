@@ -1,18 +1,20 @@
-import { mkdirSync, realpathSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { trackArtifacts } from "./artifact-manifest.ts";
+import { trackWorkspace } from "./session-workspace.ts";
+import { findTextResult, projectTextResults, READ_TEXT_GROUP_DETAIL, RECALL_TEXT_TOOL } from "./text-context.ts";
 import { chooseProjection, remainingDeferredBytes, snapshotProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
 import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
 import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
 export default function imageContext(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string } = {}): void {
-  let config = { ...defaultConfig };
   const configPath = options.configPath ?? join(getAgentDir(), "image-context-trimmer.json");
+  let config = { ...defaultConfig };
+  try { config = readTrimConfig(configPath); } catch { config.artifactPaths = false; }
   const previewBaseDir = resolve(options.previewBaseDir ?? join(dirname(configPath), "image-context-trimmer", "sessions"));
   let readPreviewRoot: string | undefined;
   let session = emptyStatistics();
@@ -27,9 +29,13 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   let forceTrim = false;
   let cacheWriteSeen = false;
   let longCacheWriteSeen = false;
+  let textWarm = false;
+  let previousText: ReadonlySet<string> | undefined;
+  let pendingText: ReadonlySet<string> | undefined;
   const resetCache = () => {
     previous = undefined; pending = undefined; pendingDecision = undefined; previousBudget = undefined; pendingBudget = undefined; sent = false;
     forceTrim = false; cacheWriteSeen = false; longCacheWriteSeen = false; cumulativeDeferredBytes = 0;
+    textWarm = false; previousText = undefined; pendingText = undefined;
   };
   const createProjection = (messages: AgentMessage[], ctx: ExtensionContext) => {
     let lookup: ReturnType<typeof indexSourceImages> | undefined;
@@ -54,6 +60,18 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     if (!supportsProjection(ctx.model, options.codexTransport)) return "unsupported or incremental API";
     if (!pi.getActiveTools().includes(RECALL_TOOL)) return "recall tool unavailable";
   };
+  const textEligible = (ctx: ExtensionContext) => config.enabled && config.trimTextResults &&
+    !!ctx.model && supportsProjection(ctx.model, options.codexTransport) && pi.getActiveTools().includes(RECALL_TEXT_TOOL);
+  const applyText = (messages: AgentMessage[], ctx: ExtensionContext) => {
+    if (!textEligible(ctx)) return undefined;
+    const sources = ctx.sessionManager.getBranch().flatMap(entry => entry.type === "message" ? [entry.message] : []);
+    const result = projectTextResults(messages, sources, {
+      root: workspace.workspace?.previews, allowNew: !config.cacheAware || !textWarm, previous: previousText,
+    });
+    pendingText = result.omitted;
+    forStats(stats => { stats.omittedTextResults += result.omittedResults; stats.omittedTextBytes += result.omittedBytes; });
+    return result.omittedResults ? result.messages : undefined;
+  };
   const appendStats = (scope: StatsEntryData["scope"], stats: TrimStatistics, details: Pick<StatsEntryData, "bypass" | "aborted"> = {}) => {
     pi.appendEntry<StatsEntryData>(STATS_ENTRY, { scope, stats: structuredClone(stats), config: { ...config }, ...details });
   };
@@ -67,39 +85,39 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     try {
       config = readTrimConfig(configPath);
     } catch (error) {
-      config = { ...defaultConfig };
-      ctx.ui.notify(`Invalid image-context-trimmer.json; using defaults. ${error instanceof Error ? error.message : ""}`, "warning");
+      config = { ...defaultConfig, artifactPaths: false };
+      ctx.ui.notify(`Invalid image-context-trimmer.json; using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
+  const workspace = trackWorkspace(pi, previewBaseDir, () => config.enabled || config.artifactPaths, () => config.artifactPaths);
   pi.on("tool_result", (event, ctx) => {
-    if (whyBypassed(ctx) || !readPreviewRoot || event.toolName !== "read" || event.isError || event.parentToolCallId ||
-        !event.content.some(block => block.type === "image")) return;
+    const root = workspace.workspace?.previews;
+    if (!root || event.toolName !== "read" || event.isError || event.parentToolCallId ||
+        (event.details !== undefined && (event.details === null || typeof event.details !== "object" || Array.isArray(event.details)))) return;
     const path = resolvePreviewPath(ctx.cwd, event.input.path);
-    const dir = path ? matchPreviewDir(readPreviewRoot, path) : undefined;
-    if (path && dir &&
-        (event.details === undefined || (event.details !== null && typeof event.details === "object" && !Array.isArray(event.details)))) {
+    const dir = path ? matchPreviewDir(root, path) : undefined;
+    if (!dir) return;
+    if (!whyBypassed(ctx) && readPreviewRoot && event.content.some(block => block.type === "image")) {
       return { details: { ...event.details, [READ_PREVIEW_DIR_DETAIL]: dir } };
+    }
+    if (textEligible(ctx) && event.input.offset === undefined && event.input.limit === undefined &&
+        !(event.details as Record<string, unknown> | undefined)?.truncation &&
+        event.content.length > 0 && event.content.every(block => block.type === "text")) {
+      return { details: { ...event.details, [READ_TEXT_GROUP_DETAIL]: dir } };
     }
   });
   pi.on("before_agent_start", (event, ctx) => {
-    if (whyBypassed(ctx) || !pi.getActiveTools().includes("read")) return;
-    const id = ctx.sessionManager.getSessionId();
-    if (!/^[a-zA-Z0-9_-]+$/.test(id)) return;
-    const sessionDir = join(previewBaseDir, id);
-    const root = join(sessionDir, "previews");
-    try {
-      mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
-      const base = realpathSync(previewBaseDir);
-      if (relative(base, realpathSync(sessionDir)) !== id) throw new Error("Preview session directory resolves outside its slot.");
-      mkdirSync(root, { recursive: true, mode: 0o700 });
-      if (relative(base, realpathSync(root)) !== join(id, "previews")) throw new Error("Preview directory resolves outside its session slot.");
+    const root = workspace.workspace?.previews;
+    const instructions = [workspace.guidance()];
+    if (root && !whyBypassed(ctx) && pi.getActiveTools().includes("read")) {
       readPreviewRoot = root;
-    } catch (error) {
-      readPreviewRoot = undefined;
-      ctx.ui.notify(`Image context trimmer: preview workspace unavailable. ${error instanceof Error ? error.message : ""}`, "warning");
-      return;
+      instructions.push(`For disposable iterative image previews only, use ${JSON.stringify(root)}. Create one first-level subdirectory per view, and reuse it for successive iterations of that view. Keep references, independent views, comparisons, and deliverables outside disposable groups. Use the normal shell and read tools.`);
     }
-    const guidance = `For disposable iterative image previews only, use ${JSON.stringify(root)}. Create one first-level subdirectory per view, and reuse that subdirectory for successive iterations of the same view. Only images read beneath the same subdirectory can replace older processed previews. Keep references, independent views, comparisons, and deliverables outside disposable groups. Use the normal shell and read tools.`;
+    if (root && textEligible(ctx) && pi.getActiveTools().includes("read")) {
+      instructions.push(`The same preview directory ${JSON.stringify(root)} may contain disposable successive full text results, one first-level group per logical artifact. Never group independent evidence or partial reads. Historic text can be recalled with ${RECALL_TEXT_TOOL}.`);
+    }
+    const guidance = instructions.filter(Boolean).join("\n");
+    if (!guidance) return;
     event.systemPromptOptions.sections.image_context_trimmer = guidance;
     if (event.systemPromptOptions.forceSystemPrompt !== undefined) event.systemPromptOptions.forceSystemPrompt += `\n\n<image_context_trimmer>\n${guidance}\n</image_context_trimmer>`;
   });
@@ -107,7 +125,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   pi.on("agent_start", () => { task ??= emptyStatistics(); });
   pi.on("before_provider_request", () => {
     // Count an issued logical projection once, not context previews, retries, or cache-warming replays.
-    if (!task || (!pending && !pendingBudget) || sent) return;
+    if (!task || (!pending && !pendingBudget && !pendingText) || sent) return;
     sent = true;
     const bytes = pendingDecision?.deferredBase64Bytes ?? 0;
     cumulativeDeferredBytes = bytes > 0 ? cumulativeDeferredBytes + bytes : 0;
@@ -145,6 +163,11 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       previous = { ...pending, usage, at: Date.now(), cacheWriteSeen, longCacheWriteSeen };
     } else previous = undefined;
     if (sent && pendingBudget && (stopReason === "stop" || stopReason === "toolUse")) previousBudget = pendingBudget;
+    if (stopReason === "stop" || stopReason === "toolUse") {
+      textWarm = (usage.cacheRead ?? 0) > 0 || (usage.cacheWrite ?? 0) > 0 || (usage.cacheWrite1h ?? 0) > 0;
+      if (sent && pendingText) previousText = pendingText;
+    } else { textWarm = false; previousText = undefined; }
+    pendingText = undefined;
     pending = undefined;
     pendingDecision = undefined;
     pendingBudget = undefined;
@@ -160,7 +183,7 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
   pi.on("agent_settled", event => {
     const settled = task;
     task = undefined;
-    if (config.display === "summary" && settled && (settled.imageBlocks > 0 || settled.recallAttempts > 0 || settled.deferredCompactions > 0)) {
+    if (config.display === "summary" && settled && (settled.imageBlocks > 0 || settled.recallAttempts > 0 || settled.deferredCompactions > 0 || settled.omittedTextResults > 0 || settled.textRecallAttempts > 0)) {
       appendStats("task", settled, { aborted: event.aborted });
     }
   });
@@ -177,6 +200,23 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
       if (!image) throw new Error("Image reference is unavailable in the current session branch.");
       forStats(stats => { stats.successfulRecalls++; });
       return { content: [{ type: "text", text: `Original image ${id}:` }, image], details: {} };
+    },
+  });
+
+  pi.registerTool({
+    name: RECALL_TEXT_TOOL,
+    defaultActive: config.enabled && config.trimTextResults,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    label: "Recall context result",
+    description: "Recover exact historical text from a context-result reference in the current session branch, not from the current file on disk.",
+    parameters: Type.Object({ id: Type.String({ pattern: "^[a-f0-9]{64}$" }) }),
+    async execute(_id, { id }, _signal, _onUpdate, ctx) {
+      forStats(stats => { stats.textRecallAttempts++; });
+      const messages = ctx.sessionManager.getBranch().flatMap(entry => entry.type === "message" ? [entry.message] : []);
+      const content = findTextResult(messages, id);
+      if (!content) throw new Error("Context result is unavailable in this session branch.");
+      forStats(stats => { stats.successfulTextRecalls++; });
+      return { content, details: {} };
     },
   });
 
@@ -198,30 +238,36 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     pending = undefined;
     pendingDecision = undefined;
     pendingBudget = undefined;
+    pendingText = undefined;
     sent = false;
     const bypass = whyBypassed(ctx);
     if (bypass || !ctx.model) {
-      resetCache();
+      if (!textEligible(ctx)) resetCache();
+      else { previous = undefined; previousBudget = undefined; }
       const metrics = measureProjection(event.messages);
       forStats(stats => recordProjection(stats, metrics, bypass));
+      const text = applyText(event.messages, ctx);
+      if (text) return { messages: text };
       return;
     }
-    const { full, identify } = createProjection(event.messages, ctx);
+    const text = applyText(event.messages, ctx);
+    const raw = text ?? event.messages;
+    const { full, identify } = createProjection(raw, ctx);
     const usage = full.omittedImages && config.cacheAware && previous ? ctx.getContextUsage() : undefined;
     const pressure = forceTrim || (usage?.tokens != null && usage.contextWindow > 0 && usage.tokens >= 0.85 * usage.contextWindow);
-    const { projection, snapshot, decision } = chooseProjection(event.messages, full, identify, previous, ctx.model, { ...config, readPreviewRoot }, pressure, Date.now(), cumulativeDeferredBytes);
+    const { projection, snapshot, decision } = chooseProjection(raw, full, identify, previous, ctx.model, { ...config, readPreviewRoot }, pressure, Date.now(), cumulativeDeferredBytes);
     forceTrim = false;
     const budgeted = applyImageBudget(projection.messages, () => true, identify, {
       maxImages: config.maxRequestImages,
       maxBytes: config.maxRequestImageBytes,
       countQuantum: config.imageOffloadCountQuantum,
       byteQuantum: config.imageOffloadByteQuantum,
-    }, { raw: event.messages, previous: previousBudget, readPreviewRoot });
+    }, { raw, previous: previousBudget, readPreviewRoot });
     pendingBudget = config.maxRequestImages || config.maxRequestImageBytes ? budgeted.offloaded : undefined;
-    pending = snapshot && budgeted.budgetImages ? snapshotProjection(event.messages, budgeted.messages, identify, snapshot.raw) : snapshot;
+    pending = snapshot && budgeted.budgetImages ? snapshotProjection(raw, budgeted.messages, identify, snapshot.raw) : snapshot;
     pendingDecision = decision;
     if (decision && budgeted.budgetImages) {
-      const deferredBase64Bytes = remainingDeferredBytes(event.messages, full.messages, budgeted.messages);
+      const deferredBase64Bytes = remainingDeferredBytes(raw, full.messages, budgeted.messages);
       pendingDecision = { ...decision, budgetApplied: true, deferredBase64Bytes,
         reason: deferredBase64Bytes < decision.deferredBase64Bytes ? "request image budget" : decision.reason };
     }
@@ -235,19 +281,17 @@ export default function imageContext(pi: ExtensionAPI, options: { codexTransport
     });
     forStats(stats => recordProjection(stats, metrics));
     if (projection.omittedImages) artifacts.projected(event.messages, projection.messages);
-    if (projection.omittedImages || budgeted.budgetImages) {
-      return { messages: budgeted.messages };
-    }
+    if (text || projection.omittedImages || budgeted.budgetImages) return { messages: budgeted.messages };
   });
 
   pi.registerCommand("trimmer", {
-    description: "Image history optimization: status, on, off, display summary/off",
+    description: "Context optimization: status, on, off, display summary/off",
     async handler(args, ctx) {
       const action = args.trim() || "status";
       if (action === "on" || action === "off") {
         config.enabled = action === "on";
         resetCache();
-        ctx.ui.notify(`Image context trimmer: ${action}.`, "info");
+        ctx.ui.notify(`Context trimming: ${action}. Artifact path management is unchanged.`, "info");
       } else if (action === "display summary" || action === "display on" || action === "display off") {
         config.display = action === "display off" ? "off" : "summary";
         ctx.ui.notify(`Image context trimmer automatic cards: ${config.display}.`, "info");

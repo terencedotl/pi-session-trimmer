@@ -1,5 +1,73 @@
 # Artifact manifest integration
 
+## Path manifests (schema 2, development checkout)
+
+A session workspace contains task-generated files of any type. Trimmer publishes persistence and upload **requests**, not final sandbox snapshot decisions. The host remains responsible for storage, authorization and restoration.
+
+### Location and format
+
+The default location is `~/.pi/agent/image-context-trimmer/sessions/<session-id>/`. With SDK option `previewBaseDir`, the configured directory is the parent of the session-ID directories; with a custom `configPath`, the default is relative to that config file. The session-specific structure is:
+
+```text
+<session-id>/
+├── workspace/
+│   ├── scripts/
+│   ├── output/
+│   ├── drafts/
+│   └── previews/
+└── artifacts.json
+```
+
+Example (illustrative):
+
+```json
+{
+  "schemaVersion": 2,
+  "sessionId": "session-a",
+  "revision": 5,
+  "updatedAt": "2026-12-02T10:30:00.000Z",
+  "ready": true,
+  "persistPaths": ["output/", "scripts/"],
+  "uploadPaths": ["output/final.pptx"]
+}
+```
+
+All list entries are relative to the sibling `workspace/` directory, not the manifest file or the project's working directory. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload.
+
+`revision` increases on each atomic replacement, including invalidations. `ready` is true only for an explicitly confirmed, successfully settled task. An empty ready list is an explicit request; a missing or invalid list is not. Paths are validated as existing file or directory entries when added and when confirmed. This interface deliberately does not recursively enumerate or hash directory contents within Trimmer.
+
+### Native model tool
+
+Path management is enabled by default with `artifactPaths: true` and remains independent of `enabled`. The model receives the actual workspace path and can use the standard shell, write and read tools. It can call `trimmer_update_artifact_paths` with incremental changes:
+
+```json
+{
+  "persist": {"add": ["scripts/", "output/"], "remove": ["drafts/"]},
+  "upload": {"add": ["output/final.pptx"]},
+  "confirm": true
+}
+```
+
+Omitted changes leave a list unchanged; calling without changes returns the current editable lists. Confirm after all relevant file operations. A later tool call or failed tool result invalidates confirmation; abnormal settlement, branch navigation, initialization and new tasks publish non-ready snapshots. Paths are stored in append-only custom session entries; the active branch's lists are restored on resume, while paths requested by inactive branches are conservatively retained (including their upload-only files). Forks receive a distinct workspace. Older sessions and externally located project files remain outside the new workspace scope.
+
+### Consumer responsibilities
+
+The consumer must explicitly opt into the path-exclusion policy for this workspace only, and must:
+
+- Verify schema, session ID, current configuration, expected scope, readiness, a fresh revision and absence of a writer lock. Do not use a previous ready snapshot after a new run, a failed write or a disabled extension. Coordinate a quiescent snapshot with the host; a ready flag is not proof of exclusivity or semantic completeness.
+- Expand directory paths at snapshot time within the verified workspace. Validate normalized paths, file types, current file identities and contents, and reject symlink traversal or scope escape, including links nested within directories. Treat this model-authored manifest as untrusted input; keep host-owned metadata and retention rules independent.
+- Combine the persistence list with host-required files, inputs explicitly retained by the user, other session requirements and outstanding upload needs. Outside the authorized workspace, preserve the host's normal policy.
+- Authorize uploads separately, validate uploaded contents, and retain upload-only files until transfer and integrity checks succeed. The manifest never specifies destinations or grants upload permission.
+- On unknown, incomplete, incompatible or unavailable data, preserve the workspace. Do not physically delete files because they are absent from an unconfirmed list. Trimmer itself never deletes, moves, uploads or packages files.
+
+A consumer may use the valid persistence list to build a selective snapshot without deleting the original workspace. The plugin does not implement a sandbox or guarantee that the requested list captures all restoration dependencies.
+
+### Legacy compatibility
+
+The schema-1 interface below remains opt-in via `artifactManifest`, with its original configured root, directory, explicit file identities, registration mechanism and status semantics. It is separate from the session path manifest. Consumers must choose an appropriate policy and never reinterpret schema 1 as an empty schema-2 list. Do not apply conflicting policies to overlapping paths.
+
+## Legacy file manifests (schema 1)
+
 Trimmer provides an opt-in, file-based interface for programs integrating with Pi. A manifest describes the current session's intent for registered files, including images and other intermediate artifacts. It does not execute any file disposition. A standalone program, a Pi SDK application, or a sandbox integration can consume the same JSON; no HTTP service or sandbox is required.
 
 ## Enable

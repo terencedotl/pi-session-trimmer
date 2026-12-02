@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createEventBus, SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -65,7 +65,7 @@ test("preview guidance survives an earlier full prompt override", async () => {
 });
 
 test("session changes isolate preview roots and a failed workspace leaves reads ungrouped", async t => {
-  const cwd = await mkdtemp(join(tmpdir(), "session-preview-"));
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), "session-preview-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const base = join(cwd, "workspaces"), configPath = join(cwd, "config.json");
   const hooks = new Map<string, Array<(event: any, ctx: ExtensionContext) => any>>();
@@ -82,11 +82,11 @@ test("session changes isolate preview roots and a failed workspace leaves reads 
     fire("session_start", { reason }, context);
     const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
     fire("before_agent_start", prompt, context);
-    const root = join(base, manager.getSessionId(), "previews");
+    const root = join(base, manager.getSessionId(), "workspace", "previews");
     return { context, root, guidance: prompt.systemPromptOptions.sections.image_context_trimmer };
   };
   const image = (await previewFixtures())[0];
-  const read = (path: string, context: ExtensionContext) => fire("tool_result", { toolName: "read", input: { path }, content: [image], isError: false }, context)[0]?.details?.[READ_PREVIEW_DIR_DETAIL];
+  const read = (path: string, context: ExtensionContext) => fire("tool_result", { toolName: "read", input: { path }, content: [image], isError: false }, context).find(result => result?.details?.[READ_PREVIEW_DIR_DETAIL])?.details?.[READ_PREVIEW_DIR_DETAIL];
   const first = SessionManager.inMemory(cwd), second = SessionManager.inMemory(cwd);
   const a = start(first, "startup");
   assert(a.guidance.includes(a.root));
@@ -107,6 +107,6 @@ test("session changes isolate preview roots and a failed workspace leaves reads 
   const failed = start(blocked, "new");
   assert.equal(failed.guidance, undefined);
   assert.equal(read(file, failed.context), undefined);
-  assert.equal(existsSync(join(outside, "previews")), false);
+  assert.equal(existsSync(join(outside, "workspace")), false);
   assert.equal(warnings.length, 1);
 });
