@@ -10,7 +10,7 @@ Trim redundant Pi context while preserving evidence and session artifact retenti
 pi install npm:pi-session-trimmer
 ```
 
-Version `0.8.0` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
+Version `0.8.1` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
 
 ## Features
 
@@ -22,15 +22,15 @@ Version `0.8.0` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#
 
 ## Usage
 
-Works without additional configuration. Run `/trimmer status` to view statistics or `/trimmer on` / `/trimmer off` to toggle trimming.
+Works without additional configuration. Set `workspaceBaseDir` in `session-trimmer.json` to choose an independent workspace. Run `/trimmer status` to view statistics or `/trimmer on` / `/trimmer off` to toggle trimming.
 
 [Usage, configuration and upgrades](docs/usage.md) · [Artifact integration](docs/artifact-manifest.md)
 
 ## Benchmark
 
-![0.8.0 benchmark: no extension, 0.7.0 and 0.8.0](assets/benchmark-comparison.svg)
+![0.8.1 benchmark: no extension, 0.8.0 and 0.8.1](assets/benchmark-comparison.svg)
 
-Local Pi 1.6.0 mock workflows (2026-12-02): **16.81% less cold-cache image Base64** than no extension, unchanged from 0.7.0; simulated warm-cache Base64 is unchanged. Opt-in text trimming reduces cumulative JSON bytes by **18.66%** versus 0.7.0. All required evidence checks passed. [Benchmark details](docs/benchmarks.md).
+Local Pi 1.6.0 mock workflows (2026-12-02): default image and opt-in text request bytes are unchanged from 0.8.0. Compared with no extension, cold image Base64 is **16.81% lower** and opt-in text JSON is **17.27% lower**. All required evidence checks passed. [Benchmark details](docs/benchmarks.md).
 
 ## Contributing
 

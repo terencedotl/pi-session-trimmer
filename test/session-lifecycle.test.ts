@@ -293,11 +293,14 @@ test("renamed extension honors legacy configuration and keeps existing workspace
 });
 
 if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", async t => {
-  const previous = (await import(pathToFileURL(process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS!).href)).default as typeof imageContext;
+  const previousEntry = pathToFileURL(process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS!);
+  const previous = (await import(previousEntry.href)).default as typeof imageContext;
+  const previousVersion: string = JSON.parse(await readFile(new URL("../package.json", previousEntry), "utf8")).version;
+  const candidateVersion: string = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
   const versions = [1, 2, 3].map(n => `version-${n}-historical-document-evidence `.repeat(400));
   const reference = "independent-document-reference ".repeat(400);
   const trials = [];
-  for (const [name, factory] of [["no-extension", null], ["0.7.0", previous], ["0.8.0", imageContext]] as const) {
+  for (const [name, factory] of [["no-extension", null], [previousVersion, previous], [candidateVersion, imageContext]] as const) {
     const f = await fixture(t, {trimTextResults: true}, undefined, undefined, undefined, false, factory);
     const group = join(f.workspace, "previews", "document");
     await mkdir(group, {recursive: true});
@@ -310,15 +313,16 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
       {name: "read", args: {path: join(group, "version-3.txt")}},
     );
     assert(final.includes(versions[2]) && final.includes(reference));
-    assert.equal(final.includes(versions[0]), name !== "0.8.0");
-    assert.equal(final.includes(versions[1]), name !== "0.8.0");
+    const trims = name !== "no-extension" && name !== "0.7.0";
+    assert.equal(final.includes(versions[0]), !trims);
+    assert.equal(final.includes(versions[1]), !trims);
     const original = await readFile(f.manager.getSessionFile()!, "utf8");
     for (const text of [...versions, reference]) assert(original.includes(text));
     const required = f.bodies.every((body, i) => (i < 2 || body.includes(reference)) && (i === 0 || body.includes(versions[i >= 4 ? 2 : i >= 3 ? 1 : 0])));
     assert(required);
     trials.push({name, requests: f.bodies.length, jsonBytes: f.bodies.reduce((n, b) => n + Buffer.byteLength(b), 0), finalJsonBytes: Buffer.byteLength(final), requiredEvidenceChecks: true, originals: 4});
   }
-  const results = {date: new Date().toISOString(), scope: "Fixed native read workflow with three explicitly replaceable full text versions and one separate reference; text-only deterministic HTTP/SSE mock, cache awareness disabled. Text trimming opt-in on 0.8.0.", trials};
+  const results = {date: new Date().toISOString(), scope: "Fixed native read workflow with three explicitly replaceable full text versions and one separate reference; text-only deterministic HTTP/SSE mock, cache awareness disabled. Text trimming opt-in on versions that support it.", trials};
   console.log(JSON.stringify(results));
   if (process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT) await writeFile(process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT, JSON.stringify(results, null, 2) + "\n");
 });

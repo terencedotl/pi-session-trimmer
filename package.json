@@ -1,6 +1,6 @@
 {
   "name": "pi-session-trimmer",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "type": "module",
   "description": "Trim redundant session context and manage artifact path intents in Pi.",
   "engines": {
