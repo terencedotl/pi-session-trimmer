@@ -11,7 +11,7 @@ import { stream as streamCompletions } from "@earendil-works/pi-ai/api/openai-co
 import { stream as streamAnthropic } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { stream as streamResponses } from "@earendil-works/pi-ai/api/openai-responses";
 import imageContext from "../src/index.ts";
-import { imageId, projectImages, RECALL_TOOL, supportsProjection } from "../src/image-context.ts";
+import { imageId, projectImages, PREVIEW_GROUP_DETAIL, RECALL_TOOL, supportsProjection } from "../src/image-context.ts";
 
 const image: ImageContent = { type: "image", mimeType: "image/png", data: (await readFile(new URL("./fixture.png", import.meta.url))).toString("base64") };
 const model: Model<"openai-completions"> = {
@@ -192,10 +192,10 @@ test("stateless serializers preserve current previews and turn older configured 
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
     const messages = [
       { role: "user" as const, content: [image], timestamp: 1 },
-      call("preview-1", 2), { role: "toolResult" as const, toolName: "preview", toolCallId: "preview-1", content: [old], timestamp: 3, isError: false },
-      call("preview-2", 4), { role: "toolResult" as const, toolName: "preview", toolCallId: "preview-2", content: [latest], timestamp: 5, isError: false },
+      call("preview-1", 2), { role: "toolResult" as const, toolName: "preview", toolCallId: "preview-1", content: [old], timestamp: 3, isError: false, details: { [PREVIEW_GROUP_DETAIL]: "view" } },
+      call("preview-2", 4), { role: "toolResult" as const, toolName: "preview", toolCallId: "preview-2", content: [latest], timestamp: 5, isError: false, details: { [PREVIEW_GROUP_DETAIL]: "view" } },
     ];
-    const projected = projectImages(messages, () => true, imageId, undefined, ["preview"]);
+    const projected = projectImages(messages, () => true);
     const context = normalizeContext({ messages: projected.messages.filter(message => message.role === "user" || message.role === "assistant" || message.role === "toolResult" || message.role === "system") });
     let received = false;
     const options = { apiKey: "local-fixture", maxRetries: 0, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {

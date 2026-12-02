@@ -3,13 +3,12 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { EntryRenderer } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { parseArtifactConfig, type ArtifactManifestConfig } from "./artifact-manifest.ts";
-import { isPreviewPath } from "./image-context.ts";
 import { defaultCachePolicy, type CacheDecision, type CachePolicy } from "./cache-economics.ts";
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
-export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; replaceableImageTools: readonly string[]; replaceableReadDirs: readonly string[]; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig }
-export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true, replaceableImageTools: [], replaceableReadDirs: [], maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
+export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig }
+export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: true, maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
 
 export function readTrimConfig(path: string): TrimConfig {
   let data: unknown;
@@ -20,14 +19,11 @@ export function readTrimConfig(path: string): TrimConfig {
     throw error;
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("Expected a configuration object.");
-  const { enabled, display, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, replaceableImageTools, replaceableReadDirs, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
-  if (Object.hasOwn(data as object, "replaceableReadPaths")) throw new Error("replaceableReadPaths was removed; configure replaceableReadDirs instead.");
+  const { enabled, display, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("enabled must be a boolean.");
   if (display !== undefined && display !== "summary" && display !== "off") throw new Error("display must be summary or off.");
   if (cacheAware !== undefined && typeof cacheAware !== "boolean") throw new Error("cacheAware must be a boolean.");
   if (compactionGuard !== undefined && typeof compactionGuard !== "boolean") throw new Error("compactionGuard must be a boolean.");
-  if (replaceableImageTools !== undefined && (!Array.isArray(replaceableImageTools) || !replaceableImageTools.every(name => typeof name === "string" && name.length > 0 && name === name.trim()))) throw new Error("replaceableImageTools must be an array of exact tool names.");
-  if (replaceableReadDirs !== undefined && (!Array.isArray(replaceableReadDirs) || !replaceableReadDirs.every(isPreviewPath))) throw new Error("replaceableReadDirs must be an array of absolute or working-directory-relative directories.");
   if (maxRequestImages !== undefined && (!Number.isSafeInteger(maxRequestImages) || maxRequestImages < 0)) throw new Error("maxRequestImages must be a non-negative integer.");
   if (maxRequestImageBytes !== undefined && (!Number.isSafeInteger(maxRequestImageBytes) || maxRequestImageBytes < 0)) throw new Error("maxRequestImageBytes must be a non-negative integer.");
   if (imageOffloadCountQuantum !== undefined && (!Number.isSafeInteger(imageOffloadCountQuantum) || imageOffloadCountQuantum < 1)) throw new Error("imageOffloadCountQuantum must be a positive integer.");
@@ -40,8 +36,7 @@ export function readTrimConfig(path: string): TrimConfig {
     cacheAware: cacheAware ?? defaultConfig.cacheAware, cacheHorizonRequests: cacheHorizonRequests ?? defaultConfig.cacheHorizonRequests,
     maxDeferredBase64Bytes: maxDeferredBase64Bytes ?? defaultConfig.maxDeferredBase64Bytes,
     maxCumulativeDeferredBase64Bytes: maxCumulativeDeferredBase64Bytes ?? defaultConfig.maxCumulativeDeferredBase64Bytes,
-    compactionGuard: compactionGuard ?? defaultConfig.compactionGuard, replaceableImageTools: replaceableImageTools ?? defaultConfig.replaceableImageTools,
-    replaceableReadDirs: replaceableReadDirs ?? defaultConfig.replaceableReadDirs,
+    compactionGuard: compactionGuard ?? defaultConfig.compactionGuard,
     maxRequestImages: maxRequestImages ?? defaultConfig.maxRequestImages,
     maxRequestImageBytes: maxRequestImageBytes ?? defaultConfig.maxRequestImageBytes,
     imageOffloadCountQuantum: imageOffloadCountQuantum ?? defaultConfig.imageOffloadCountQuantum,

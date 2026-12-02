@@ -4,7 +4,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, type ImageContent, type Usage, type UserMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { chooseProjection, defaultCachePolicy, estimateCacheDecision, snapshotProjection } from "../src/cache-economics.ts";
 import { estimateMessageTokens, thresholdDeferral } from "../src/compaction.ts";
-import { READ_PREVIEW_DIR_DETAIL, imageId, projectImages } from "../src/image-context.ts";
+import { PREVIEW_GROUP_DETAIL, READ_PREVIEW_DIR_DETAIL, imageId, projectImages } from "../src/image-context.ts";
 
 const image: ImageContent = { type: "image", mimeType: "image/png", data: Buffer.alloc(1024).toString("base64") };
 const user = (content: UserMessage["content"], timestamp: number): AgentMessage => ({ role: "user", timestamp, content });
@@ -156,12 +156,12 @@ test("projected input pricing tiers can justify trimming before a new request cr
 });
 
 test("configured intermediate preview retirement respects warm-cache deferral and forced trimming", () => {
-  const tool = (id: string, content: ToolResultMessage["content"], timestamp: number): ToolResultMessage => ({ role: "toolResult", toolCallId: id, toolName: "preview", content, timestamp, isError: false });
+  const tool = (id: string, content: ToolResultMessage["content"], timestamp: number): ToolResultMessage => ({ role: "toolResult", toolCallId: id, toolName: "preview", content, timestamp, isError: false, details: { [PREVIEW_GROUP_DETAIL]: "view" } });
   const toolUse = (timestamp: number): AgentMessage => ({ ...fauxAssistantMessage("Next."), stopReason: "toolUse", timestamp });
   const first = [user("Inspect", 1), toolUse(2), tool("old", [small], 3), toolUse(4), user(longEvidence, 5)];
   const raw = [...first, toolUse(6), tool("latest", [large], 7)];
-  const policy = { ...defaultCachePolicy, replaceableImageTools: ["preview"] };
-  const full = projectImages(raw, () => true, imageId, undefined, policy.replaceableImageTools);
+  const policy = defaultCachePolicy;
+  const full = projectImages(raw, () => true);
   assert.deepEqual(visibleImages(full.messages), [large]);
   const deferred = chooseProjection(raw, full, imageId, warm(first), model, policy, false, 101);
   assert.equal(deferred.decision?.reason, "deferred");
@@ -172,7 +172,7 @@ test("configured intermediate preview retirement respects warm-cache deferral an
 });
 
 test("native read preview groups survive cache deferral and forced trimming", () => {
-  const dir = "/workspace/previews";
+  const dir = "/workspace/previews/desktop";
   const result = (id: string, image: ImageContent, timestamp: number): ToolResultMessage => ({
     role: "toolResult", toolCallId: id, toolName: "read", content: [image], timestamp, isError: false,
     details: { [READ_PREVIEW_DIR_DETAIL]: dir },
@@ -180,8 +180,8 @@ test("native read preview groups survive cache deferral and forced trimming", ()
   const toolUse = (timestamp: number): AgentMessage => ({ ...fauxAssistantMessage("Next."), stopReason: "toolUse", timestamp });
   const first = [user("Inspect", 1), toolUse(2), result("old", small, 3), toolUse(4), user(longEvidence, 5)];
   const raw = [...first, toolUse(6), result("latest", large, 7)];
-  const policy = { ...defaultCachePolicy, replaceableReadDirs: [dir] };
-  const full = projectImages(raw, () => true, imageId, undefined, [], policy.replaceableReadDirs);
+  const policy = { ...defaultCachePolicy, readPreviewRoot: "/workspace/previews" };
+  const full = projectImages(raw, () => true, imageId, undefined, policy.readPreviewRoot);
   assert.deepEqual(visibleImages(full.messages), [large]);
   assert.deepEqual(visibleImages(chooseProjection(raw, full, imageId, warm(first), model, policy, false, 101).projection.messages), [small, large]);
   assert.deepEqual(visibleImages(chooseProjection(raw, full, imageId, warm(first), model, policy, true, 101).projection.messages), [large]);

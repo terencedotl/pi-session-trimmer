@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 
 export const RECALL_TOOL = "recall_context_image";
-export const PREVIEW_GROUP_DETAIL = "imageContextTrimmerPreviewGroup";
+export const PREVIEW_GROUP_DETAIL = "imageContextTrimmerReplaceablePreviewGroup";
 export const READ_PREVIEW_DIR_DETAIL = "imageContextTrimmerReadPreviewDir";
 
 export function isPreviewPath(path: unknown): path is string {
@@ -28,30 +28,29 @@ export function isWithinDir(dir: string, path: string): boolean {
   return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-/** The most specific configured directory containing `path`, if any. */
-export function matchPreviewDir(dirs: readonly string[], path: string): string | undefined {
-  let matched: string | undefined;
-  for (const dir of dirs) {
-    if (!isWithinDir(dir, path)) continue;
-    if (matched === undefined || dir.length > matched.length) matched = dir;
-  }
-  if (!matched) return undefined;
+/** Identify a declared view by its first-level directory under the session preview root. */
+export function matchPreviewDir(root: string, path: string): string | undefined {
+  if (!isWithinDir(root, path)) return undefined;
+  const parts = relative(root, path).split(sep);
+  if (parts.length < 2) return undefined;
+  const group = join(root, parts[0]);
   try {
-    return isWithinDir(realpathSync(matched), realpathSync(path)) ? matched : undefined;
+    const realGroup = realpathSync(group);
+    if (fold(realGroup) !== fold(join(realpathSync(root), basename(group)))) return undefined;
+    return isWithinDir(realGroup, realpathSync(path)) ? group : undefined;
   } catch { return undefined; }
 }
 
-function previewGroup(message: AgentMessage, tools: readonly string[], readDirs: readonly string[]): string | undefined {
+function previewGroup(message: AgentMessage, readPreviewRoot?: string): string | undefined {
   if (message.role !== "toolResult" || message.isError || message.toolName === RECALL_TOOL) return undefined;
   const details = message.details as Record<string, unknown> | undefined;
   if (message.toolName === "read") {
     const dir = details?.[READ_PREVIEW_DIR_DETAIL];
-    return typeof dir === "string" && readDirs.includes(dir) ? JSON.stringify(["read-dir", dir]) : undefined;
+    return readPreviewRoot && typeof dir === "string" && isWithinDir(readPreviewRoot, dir) &&
+      fold(dir) === fold(join(readPreviewRoot, basename(dir))) ? JSON.stringify(["read-dir", fold(dir)]) : undefined;
   }
-  if (!tools.includes(message.toolName)) return undefined;
   const group = details?.[PREVIEW_GROUP_DETAIL];
-  if (group !== undefined && (typeof group !== "string" || !group.length || group !== group.trim())) return undefined;
-  return JSON.stringify(["tool", message.toolName, group ?? null]);
+  return typeof group === "string" && group.length > 0 && group === group.trim() ? JSON.stringify(["tool", message.toolName, group]) : undefined;
 }
 
 const imageIds = new WeakMap<ImageContent, { mimeType: string; data: string; id: string }>();
@@ -107,15 +106,14 @@ export function indexSourceImages(messages: readonly AgentMessage[]) {
   };
 }
 
-function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, tools: readonly string[], readDirs: readonly string[]) {
-  if (!tools.length && !readDirs.length) return () => false;
+function retiredPreviews(messages: AgentMessage[], start: number, identify: (image: ImageContent) => string | undefined, readPreviewRoot?: string) {
   const latest = new Map<string, { generation: number; ids: Set<string> }>();
   const generations = new Map<number, { generation: number; group: string }>();
   let generation = 0;
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
     if (message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")) generation++;
-    const group = previewGroup(message, tools, readDirs);
+    const group = previewGroup(message, readPreviewRoot);
     if (group === undefined) continue;
     const ids = (imageBlocks(message) ?? []).flatMap(block => block.type === "image" ? identify(block) ?? [] : []);
     if (!ids.length) continue;
@@ -149,14 +147,14 @@ function activeTaskStart(messages: AgentMessage[]): number {
 
 const imageReference = (id: string) => `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
 
-export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, replaceableImageTools: readonly string[] = [], replaceableReadDirs: readonly string[] = []) {
+export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, readPreviewRoot?: string) {
   const completedThrough = activeTaskStart(messages) - 1;
   let omittedImages = 0;
   let omittedBase64Bytes = 0;
   const result = messages.slice();
   const includedImages = new Set<string>();
   const activeImages = new Set<string>();
-  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, replaceableImageTools, replaceableReadDirs);
+  const isRetired = retiredPreviews(messages, completedThrough + 1, identify, readPreviewRoot);
   for (let i = completedThrough + 1; i < messages.length; i++) {
     for (const block of imageBlocks(messages[i]) ?? []) {
       if (block.type === "image") {
@@ -235,8 +233,7 @@ export function imageBudgetPrefix(lengths: readonly number[], budget: RequestIma
 export function applyImageBudget(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined, budget: RequestImageBudget, options: {
   raw?: AgentMessage[];
   previous?: ReadonlyMap<string, string>;
-  replaceableImageTools?: readonly string[];
-  replaceableReadDirs?: readonly string[];
+  readPreviewRoot?: string;
 } = {}) {
   let result = messages;
   let budgetImages = 0, budgetBytes = 0;
@@ -249,13 +246,12 @@ export function applyImageBudget(messages: AgentMessage[], recoverable: (id: str
     const message = raw[i];
     if (message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")) lastProcessed = i;
   }
-  const tools = options.replaceableImageTools ?? [], dirs = options.replaceableReadDirs ?? [];
-  const isRetired = retiredPreviews(raw, start, identify, tools, dirs);
+  const isRetired = retiredPreviews(raw, start, identify, options.readPreviewRoot);
   const protectedIds = new Set<string>();
   for (let i = start; i < raw.length; i++) {
     const message = raw[i];
     const protect = message.role === "user" || (message.role === "toolResult" && (message.toolName === RECALL_TOOL || message.isError || i > lastProcessed));
-    const group = previewGroup(message, tools, dirs);
+    const group = previewGroup(message, options.readPreviewRoot);
     if (!protect && group === undefined) continue;
     for (const block of imageBlocks(message) ?? []) {
       if (block.type !== "image") continue;

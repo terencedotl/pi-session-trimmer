@@ -80,9 +80,9 @@ test("images that cannot be identified or recalled keep their bytes", () => {
 test("budget trimming runs on the projected request and stacks with actual preview replacement", () => {
   const preview = (n: number, group: string) => ({ ...toolResult(n), toolName: "preview", details: { [PREVIEW_GROUP_DETAIL]: group } }) as AgentMessage;
   const messages = [user([text("do it")]), ...[preview(1, "desktop"), toolResult(2), preview(3, "mobile"), toolResult(4), preview(5, "desktop"), toolResult(6)].flatMap((message, n) => [assistant(n * 2), message])];
-  const projected = projectImages(messages, () => true, imageId, undefined, ["preview"]);
+  const projected = projectImages(messages, () => true);
   assert.equal(projected.omittedImages, 1);
-  const result = applyImageBudget(projected.messages, () => true, imageId, { maxImages: 3, countQuantum: 2 }, { raw: messages, replaceableImageTools: ["preview"] });
+  const result = applyImageBudget(projected.messages, () => true, imageId, { maxImages: 3, countQuantum: 2 }, { raw: messages });
   assert.equal(result.budgetImages, 2);
   assert.deepEqual(visible(result.messages), [image(3).data, image(5).data, image(6).data]);
 });

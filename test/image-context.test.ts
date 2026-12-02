@@ -196,16 +196,15 @@ test("source lookup reuses hashes across Pi context clones and rejects changed o
   }
 });
 
-test("configured intermediate previews reduce cumulative payload while retaining original attachments and session data", () => {
+test("explicitly declared intermediate previews reduce cumulative payload while retaining original attachments and session data", () => {
   const images = Array.from({ length: 60 }, (_, i) => ({ ...image, data: Buffer.alloc(2048, i).toString("base64") }));
   const history: AgentMessage[] = [user(images.slice(0, 5))];
-  const tools = ["preview"];
   let baselineBlocks = 0, trimmedBlocks = 0, baselineBytes = 0, trimmedBytes = 0;
   for (let i = 5; i < images.length; i++) {
-    history.push(assistant("toolUse"), result(images[i], `preview-${i}`, tools[0]));
+    history.push(assistant("toolUse"), { ...result(images[i], `preview-${i}`, "preview"), details: { [PREVIEW_GROUP_DETAIL]: "view" } });
     const original = structuredClone(history);
-    const baseline = projectImages(history, () => true);
-    const projected = projectImages(history, () => true, imageId, undefined, tools);
+    const baseline = projectImages(history.map(message => message.role === "toolResult" ? { ...message, details: undefined } : message), () => true);
+    const projected = projectImages(history, () => true);
     const sent = (messages: AgentMessage[]) => messages.flatMap(message => message.role === "user" || message.role === "toolResult" ? Array.isArray(message.content) ? message.content.filter(block => block.type === "image") : [] : []);
     const before = sent(baseline.messages), after = sent(projected.messages);
     assert.deepEqual(after, [...images.slice(0, 5), images[i]]);
@@ -222,12 +221,10 @@ test("configured intermediate previews reduce cumulative payload while retaining
   console.log(`60-image lifecycle: ${baselineBlocks} → ${trimmedBlocks} blocks; ${baselineBytes} → ${trimmedBytes} Base64 bytes across 55 projections.`);
 });
 
-test("only configured, successfully processed earlier preview batches may become references", () => {
-  const tools = ["preview", RECALL_TOOL];
-  const a = result(image, "a", "preview");
-  const b = result(secondImage, "b", "preview");
-  const c = result(thirdImage, "c", "preview");
-  const project = (messages: AgentMessage[], recoverable = () => true) => projectImages(messages, recoverable, imageId, undefined, tools);
+test("only explicitly declared, successfully processed earlier preview batches may become references", () => {
+  const preview = (block: ImageContent, id: string) => ({ ...result(block, id, "preview"), details: { [PREVIEW_GROUP_DETAIL]: "view" } });
+  const a = preview(image, "a"), b = preview(secondImage, "b"), c = preview(thirdImage, "c");
+  const project = (messages: AgentMessage[], recoverable = () => true) => projectImages(messages, recoverable);
   const base = [user("inspect"), assistant("toolUse"), a];
   for (const reason of ["error", "aborted", "length"] as const) {
     assert.equal(project([...base, assistant(reason), b]).omittedImages, 0);
@@ -237,9 +234,9 @@ test("only configured, successfully processed earlier preview batches may become
   assert.equal(project([...base, assistant("toolUse"), result(secondImage, "read", "read_image")]).omittedImages, 0);
   assert.equal(project([...base, assistant("toolUse"), b, c]).omittedImages, 1);
   assert.equal(project([...base, assistant("toolUse"), b], () => false).omittedImages, 0);
-  const unbacked = projectImages([...base, assistant("toolUse"), b], () => true, block => block === secondImage ? undefined : imageId(block), undefined, tools);
+  const unbacked = projectImages([...base, assistant("toolUse"), b], () => true, block => block === secondImage ? undefined : imageId(block));
   assert.equal(unbacked.omittedImages, 0);
-  const duplicate = project([...base, assistant("toolUse"), result(image, "again", "preview")]);
+  const duplicate = project([...base, assistant("toolUse"), preview(image, "again")]);
   assert.deepEqual(duplicate.messages[2], a, "exact duplicates keep the first visible copy");
   const recalled = [...base, assistant("toolUse"), b, assistant("toolUse"), result(image, "recall", RECALL_TOOL), assistant("toolUse"), c];
   const trimmed = project(recalled);
@@ -256,12 +253,12 @@ test("native read directories and explicit third-party preview groups isolate re
   const capture = (n: number, group?: string, tool = "preview") => ({ ...result(imageFor(n), "preview-" + n, tool), details: group === undefined ? undefined : { [PREVIEW_GROUP_DETAIL]: group } });
   const messages = [user([imageFor(9)]), ...[read(1, desktop), read(2, mobile), read(3), read(4, "/outside"),
     capture(5, "desktop"), capture(6, "mobile"), capture(7, "desktop", "other"), read(10, desktop), capture(11, "desktop"),
-    capture(12, "", "preview"), read(13, desktop)].flatMap(message => [assistant("toolUse"), message])];
-  const projected = projectImages(messages, () => true, imageId, undefined, ["read", "preview"], [desktop, mobile]);
+    capture(12, "", "preview"), read(13, desktop), capture(14), capture(15), { ...capture(16), details: { imageContextTrimmerPreviewGroup: "desktop" } }, read(17, "/workspace"), read(18, "/workspace/desktop/nested"), read(19, "/other-session/desktop")].flatMap(message => [assistant("toolUse"), message])];
+  const projected = projectImages(messages, () => true, imageId, undefined, "/workspace");
   for (const n of [1, 5, 10]) assert.equal(countImages(projected.messages, imageFor(n)), 0, "retired " + n);
-  for (const n of [2, 3, 4, 6, 7, 9, 11, 12, 13]) assert.equal(countImages(projected.messages, imageFor(n)), 1, "protected " + n);
+  for (const n of [2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]) assert.equal(countImages(projected.messages, imageFor(n)), 1, "protected " + n);
   assert.equal(projected.omittedImages, 3);
-  assert.equal(projectImages(messages, () => true).omittedImages, 0);
+  assert.equal(projectImages(messages, () => true).omittedImages, 1, "only explicit tool declarations work without a native preview root");
   const recalled = [...messages, assistant("toolUse"), result(imageFor(1), "recall", RECALL_TOOL)];
-  assert.equal(countImages(projectImages(recalled, () => true, imageId, undefined, ["preview"], [desktop]).messages, imageFor(1)), 1);
+  assert.equal(countImages(projectImages(recalled, () => true, imageId, undefined, "/workspace").messages, imageFor(1)), 1);
 });

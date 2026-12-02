@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { PREVIEW_GROUP_DETAIL, READ_PREVIEW_DIR_DETAIL } from "../../src/image-context.ts";
 
-type Extension = (pi: ExtensionAPI, options: { configPath: string }) => void;
+type Extension = (pi: ExtensionAPI, options: { configPath: string; previewBaseDir?: string }) => void;
 const input = (n: number) => `input-${n}.png`;
 export async function previewFixtures(): Promise<ImageContent[]> {
   return Promise.all(Array.from({ length: 11 }, async (_, n) => ({
@@ -17,26 +18,29 @@ export async function previewFixtures(): Promise<ImageContent[]> {
   })));
 }
 
-export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false, nativeOnly = false) {
+export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false, nativeOnly = false, expectWorkspace = strict, forcePrompt = false, overrideRoot = false) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-preview-groups-"));
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
-  await mkdir(join(cwd, "previews", "desktop"), { recursive: true });
-  await mkdir(join(cwd, "previews", "mobile"), { recursive: true });
+  const previewBaseDir = overrideRoot ? join(cwd, "workspace") : join(agentDir, "image-context-trimmer", "sessions");
+  const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
+  const root = join(previewBaseDir, manager.getSessionId(), "previews");
   const configPath = join(agentDir, "image-context-trimmer.json");
   await writeFile(configPath, JSON.stringify({ display: "off", ...config }));
   for (const [n, image] of images.entries()) await writeFile(join(cwd, input(n)), Buffer.from(image.data, "base64"));
 
   const read = (path: string, image: number, group?: string) => ({ name: "read", args: { path }, image, group });
-  const copy = (n: number, path: string) => ({ name: "bash", args: { command: `cp ${input(n)} ${path}` }, image: undefined, group: undefined });
+  const copy = (n: number, path: string) => ({ name: "bash", args: { command: `mkdir -p ${JSON.stringify(dirname(path))} && cp ${input(n)} ${JSON.stringify(path)}` }, image: undefined, group: undefined });
   const capture = (n: number, group: string) => ({ name: "capture_preview", args: { n, group }, image: n, group: "tool:" + group });
+  const desktop = (n: number) => join(root, "desktop", `${n}.png`);
+  const mobile = (n: number) => join(root, "mobile", `${n}.png`);
   const steps = [
-    copy(1, "previews/desktop/1.png"), read("previews/desktop/1.png", 1, "read:desktop"), read(input(2), 2),
-    copy(3, "previews/mobile/1.png"), read("previews/mobile/1.png", 3, "read:mobile"),
+    copy(1, desktop(1)), read(desktop(1), 1, "read:desktop"), read(input(2), 2),
+    copy(3, mobile(1)), read(mobile(1), 3, "read:mobile"),
     capture(4, "desktop"), capture(5, "mobile"),
-    copy(6, "previews/desktop/2.png"), read("previews/desktop/2.png", 6, "read:desktop"),
+    copy(6, desktop(2)), read(desktop(2), 6, "read:desktop"),
     capture(7, "desktop"), read(input(8), 8),
-    copy(9, "previews/mobile/2.png"), read("previews/mobile/2.png", 9, "read:mobile"), capture(10, "mobile"),
+    copy(9, mobile(2)), read(mobile(2), 9, "read:mobile"), capture(10, "mobile"),
   ].filter(step => !nativeOnly || step.name !== "capture_preview");
   const originalIndices = [0, ...steps.flatMap(step => step.image === undefined ? [] : [step.image])];
   const required = new Set([0]);
@@ -50,6 +54,10 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks).toString("utf8"), payload = JSON.parse(body);
       const index = requests.length;
+      if (expectWorkspace && index === 0) {
+        assert(existsSync(root), "Trimmer must create its workspace before the first tool call");
+        assert(body.includes(root) && body.includes("image_context_trimmer"), "The actual model request must include workspace guidance");
+      }
       const previous = steps[index - 1];
       if (previous?.image !== undefined) {
         if (previous.group) latest.set(previous.group, previous.image);
@@ -89,13 +97,13 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
     ...(!nativeOnly ? [(pi: ExtensionAPI) => pi.registerTool({ name: "capture_preview", label: "Capture preview", description: "Return a preview image in the specified view group.", parameters: Type.Object({ n: Type.Integer(), group: Type.String() }), async execute(_id, args) {
       return { content: [images[args.n]], details: { [PREVIEW_GROUP_DETAIL]: args.group } };
     } })] : []),
-    ...(extension ? [(pi: ExtensionAPI) => extension(pi, { configPath })] : []),
+    ...(forcePrompt ? [(pi: ExtensionAPI) => pi.on("before_agent_start", () => ({ systemPrompt: "Custom prompt." }))] : []),
+    ...(extension ? [(pi: ExtensionAPI) => extension(pi, { configPath, ...(overrideRoot ? { previewBaseDir } : {}) })] : []),
   ] });
   try {
     await loader.reload();
     assert.deepEqual(loader.getExtensions().errors, []);
     const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, modelsStorePath: join(agentDir, "models-cache.json"), refreshOnCreate: false });
-    const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: runtime, model, resourceLoader: loader, settingsManager, sessionManager: manager });
     const errors: string[] = [];
     try {
@@ -111,7 +119,7 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
       assert.equal(imageResults.length, originalIndices.length - 1);
       assert.deepEqual(imageResults.map(block => block.data), steps.flatMap(step => step.image === undefined ? [] : [images[step.image].data]));
       const markers = results.filter(result => result.toolName === "read" && (result.details as Record<string, unknown> | undefined)?.[READ_PREVIEW_DIR_DETAIL]);
-      if (strict) assert.equal(markers.length, 4);
+      if (expectWorkspace) assert.equal(markers.length, 4);
       const persisted = await readFile(manager.getSessionFile()!, "utf8");
       for (const n of originalIndices) assert(persisted.includes(images[n].data), "Original image missing from session JSONL");
       const reloaded = SessionManager.open(manager.getSessionFile()!);

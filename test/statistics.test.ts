@@ -11,7 +11,7 @@ import { fauxAssistantMessage, type ImageContent, type Model } from "@earendil-w
 import { Type } from "typebox";
 import imageContext from "../src/index.ts";
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
-import { imageId, RECALL_TOOL } from "../src/image-context.ts";
+import { imageId, PREVIEW_GROUP_DETAIL, RECALL_TOOL } from "../src/image-context.ts";
 import { defaultConfig, readTrimConfig, renderStatistics, STATS_ENTRY, type StatsEntryData, type TrimConfig } from "../src/statistics.ts";
 
 const fixture = await readFile(new URL("./fixture.png", import.meta.url));
@@ -33,7 +33,7 @@ const tailImage: ImageContent = (() => {
 const tailImageCount = (body: string) => body.split(tailImage.data).length - 1;
 
 async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = false, options: {
-  warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number; previews?: ImageContent[];
+  warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number; previews?: ImageContent[]; declaredPreviews?: boolean;
 } = {}) {
   const bodies: string[] = [];
   let previousPrefix: { key: string; tokens: number }[] = [];
@@ -87,7 +87,7 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
     extensionFactories: [pi => pi.registerProvider(model.provider, { baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture", models: [model] }),
       ...(options.previews ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => {
         let next = 0;
-        pi.registerTool({ name: "preview", label: "Preview", description: "Return the next preview image.", parameters: Type.Object({}), async execute() { const preview = options.previews?.[next++]; assert(preview); return { content: [preview], details: {} }; } });
+        pi.registerTool({ name: "preview", label: "Preview", description: "Return the next preview image.", parameters: Type.Object({}), async execute() { const preview = options.previews?.[next++]; assert(preview); return { content: [preview], details: options.declaredPreviews ? { [PREVIEW_GROUP_DETAIL]: "view" } : {} }; } });
       }] : []),
       ...(options.warm ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({ name: "long_result", label: "Long result", description: "Return a text result.", parameters: Type.Object({}), async execute() { return { content: [{ type: "text", text: "warm cache evidence ".repeat(2000) }], details: {} }; } })] : []),
       ...(options.tailImage ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({ name: "tail_result", label: "Tail image", description: "Return a second image.", parameters: Type.Object({}), async execute() { return { content: [tailImage], details: {} }; } })] : []), pi => imageContext(pi, { configPath })] });
@@ -216,18 +216,8 @@ test("configuration validates display mode and enable flag", async t => {
     await writeFile(file, JSON.stringify({ maxCumulativeDeferredBase64Bytes: value }));
     assert.throws(() => readTrimConfig(file), /maxCumulativeDeferredBase64Bytes must be a non-negative integer/);
   }
-  for (const value of [true, "preview", [1], [""], [" preview"]]) {
-    await writeFile(file, JSON.stringify({ replaceableImageTools: value }));
-    assert.throws(() => readTrimConfig(file), /exact tool names/);
-  }
-  for (const value of [true, "screen.png", [1], [""], [" screen.png"], ["~/screen.png"], ["@screen.png"], ["screen\n.png"], ["file:///tmp/screen.png"], ["screen\u00a0shot.png"]]) {
-    await writeFile(file, JSON.stringify({ replaceableReadDirs: value }));
-    assert.throws(() => readTrimConfig(file), /absolute or working-directory-relative directories/);
-  }
-  await writeFile(file, '{"replaceableReadDirs":["preview/desktop","/tmp/mobile"]}');
-  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableReadDirs: ["preview/desktop", "/tmp/mobile"] });
-  await writeFile(file, '{"replaceableReadPaths":["preview/desktop.png"]}');
-  assert.throws(() => readTrimConfig(file), /replaceableReadPaths was removed/);
+  await writeFile(file, JSON.stringify({ replaceableImageTools: ["preview"], replaceableReadPaths: ["preview.png"], replaceableReadDirs: ["preview"], cacheAware: false, maxRequestImages: 20 }));
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, cacheAware: false, maxRequestImages: 20 });
   for (const value of [-1, 1.5, "10", true]) {
     await writeFile(file, JSON.stringify({ maxRequestImages: value }));
     assert.throws(() => readTrimConfig(file), /maxRequestImages must be a non-negative integer/);
@@ -242,8 +232,6 @@ test("configuration validates display mode and enable flag", async t => {
   }
   await writeFile(file, '{"maxRequestImages":20,"maxRequestImageBytes":10485760,"imageOffloadCountQuantum":4,"imageOffloadByteQuantum":2621440}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, maxRequestImages: 20, maxRequestImageBytes: 10485760, imageOffloadCountQuantum: 4, imageOffloadByteQuantum: 2621440 });
-  await writeFile(file, '{"replaceableImageTools":["preview"]}');
-  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, replaceableImageTools: ["preview"] });
   await writeFile(file, '{"cacheAware":false,"compactionGuard":false,"cacheHorizonRequests":8,"maxDeferredBase64Bytes":0,"maxCumulativeDeferredBase64Bytes":0}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, cacheAware: false, compactionGuard: false, cacheHorizonRequests: 8, maxDeferredBase64Bytes: 0, maxCumulativeDeferredBase64Bytes: 0 });
 });
@@ -465,7 +453,7 @@ test("Pi SDK sends fewer intermediate image bytes across 55 tool calls and recal
   });
   const references = images.slice(0, 5), previews = images.slice(5);
   const baseline = await setup(t, { display: "off" }, true, { previews });
-  const optimized = await setup(t, { replaceableImageTools: ["preview"] }, true, { previews });
+  const optimized = await setup(t, {}, true, { previews, declaredPreviews: true });
   for (const trial of [baseline, optimized]) {
     await trial.session.prompt("Review the reference images and preview updates", { images: references });
     assert.equal(trial.bodies.length, 57);

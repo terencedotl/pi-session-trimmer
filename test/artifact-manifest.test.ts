@@ -12,7 +12,7 @@ import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import imageContext from "../src/index.ts";
 import { ARTIFACT_REGISTER_EVENT, ARTIFACT_TOOL_DETAILS, parseArtifactConfig, trackArtifacts, type ArtifactManifest, type ArtifactRegistration } from "../src/artifact-manifest.ts";
-import { imageId } from "../src/image-context.ts";
+import { imageId, PREVIEW_GROUP_DETAIL } from "../src/image-context.ts";
 
 const sha = (buffer: Buffer) => createHash("sha256").update(buffer).digest("hex");
 const png = await readFile(new URL("./fixture.png", import.meta.url));
@@ -57,7 +57,7 @@ for (const budgetOnly of [false, true]) test(`real Pi SDK: ${budgetOnly ? "budge
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const configPath = join(agentDir, "image-context-trimmer.json");
-  await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...(budgetOnly ? { maxRequestImages: 2, imageOffloadCountQuantum: 1 } : { replaceableImageTools: ["preview"] }), artifactManifest: { root: cwd, directory, tools: ["preview"] } }));
+  await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...(budgetOnly ? { maxRequestImages: 2, imageOffloadCountQuantum: 1 } : {}), artifactManifest: { root: cwd, directory, tools: ["preview"] } }));
   const eventBus = createEventBus();
   const model: Model<"openai-completions"> = { id: "fixture", name: "Fixture", api: "openai-completions", provider: "artifact-fixture", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 };
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: "off" });
@@ -69,7 +69,7 @@ for (const budgetOnly of [false, true]) test(`real Pi SDK: ${budgetOnly ? "budge
         const image = images[next];
         const path = `preview-${++next}.png`;
         await writeFile(join(cwd, path), Buffer.from(image.data, "base64"));
-        return { content: [image], details: { [ARTIFACT_TOOL_DETAILS]: [{ path, imageIds: [imageId(image)], deleteWhenTrimmed: true }] } };
+        return { content: [image], details: { ...(!budgetOnly ? { [PREVIEW_GROUP_DETAIL]: "view" } : {}), [ARTIFACT_TOOL_DETAILS]: [{ path, imageIds: [imageId(image)], deleteWhenTrimmed: true }] } };
       } }),
       pi => imageContext(pi, { configPath }),
     ] });
@@ -165,7 +165,7 @@ test("per-session snapshots, branch retention, unsafe files, aborted runs and co
   a.register({ path: "../outside.txt", status: "delete" });
   a.register({ path: "escape.txt", status: "delete" });
   a.register({ path: "temp.txt", status: "invalid" });
-  a.fire("tool_result", { toolName: "untrusted", details: { [ARTIFACT_TOOL_DETAILS]: [{ path: "temp.txt", status: "upload" }] } });
+  a.fire("tool_result", { toolName: "untrusted", details: { [PREVIEW_GROUP_DETAIL]: "view", [ARTIFACT_TOOL_DETAILS]: [{ path: "temp.txt", status: "upload" }] } });
   a.settle();
   assert.deepEqual((await a.read()).files.map(f => [f.path, f.status]), [["temp.txt", "delete"]]);
   assert.equal(a.warnings.length, 3);
