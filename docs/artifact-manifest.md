@@ -1,6 +1,6 @@
 # Artifact manifest integration
 
-Version 0.6.0 introduces an opt-in, file-based interface for programs integrating with Pi. A manifest describes the current session's intent for registered files, including images and other intermediate artifacts. It does not execute any file disposition. A standalone program, a Pi SDK application, or a sandbox integration can consume the same JSON; no HTTP service or sandbox is required.
+Trimmer provides an opt-in, file-based interface for programs integrating with Pi. A manifest describes the current session's intent for registered files, including images and other intermediate artifacts. It does not execute any file disposition. A standalone program, a Pi SDK application, or a sandbox integration can consume the same JSON; no HTTP service or sandbox is required.
 
 ## Enable
 
@@ -12,15 +12,14 @@ Pi 1.6.0 is the tested host. Add the following to `~/.pi/agent/image-context-tri
     "root": "/absolute/path/to/work-artifacts",
     "directory": "/absolute/path/to/session-manifests",
     "tools": ["capture_preview"]
-  },
-  "replaceableImageTools": ["capture_preview"]
+  }
 }
 ```
 
 - `artifactManifest` is disabled when omitted or set to `false`. It is independent of the image trimming `enabled` switch.
 - `root` must already exist. Registered artifact paths are relative to this managed directory.
 - `directory` is created if necessary. It must not contain the managed root; if it is inside the root, its contents cannot be registered. Keep it writable only by trusted integration programs. For isolated environments, use separate manifest directories.
-- `tools` is an optional allowlist of exact tool names whose structured result metadata is trusted. An empty or omitted list accepts no tool registrations. `replaceableImageTools` controls the separate image projection policy and does not itself authorize file disposal.
+- `tools` is an optional allowlist of exact tool names whose structured result metadata is trusted. An empty or omitted list accepts no tool registrations. The independent `imageContextTrimmerReplaceablePreviewGroup` result metadata controls disposable preview grouping; it does not authorize file disposal. The preview workspace is not automatically registered. If explicitly registering workspace files, configure a managed root containing them.
 - This feature uses the Pi extension runtime; an Agent Core-only program must integrate its own persistence and lifecycle.
 
 ## Register artifacts
@@ -56,6 +55,7 @@ const id = createHash("sha256")
 return {
   content: [image],
   details: {
+    imageContextTrimmerReplaceablePreviewGroup: "desktop",
     imageContextTrimmerArtifacts: [{
       path: "preview.png",
       imageIds: [id],
