@@ -154,6 +154,10 @@ test("settled tasks render durable cards, report recalls and token usage without
   delete legacy.data.stats.deferredBase64Bytes;
   delete legacy.data.stats.selectiveProjections;
   delete legacy.data.stats.cumulativeBandwidthForces;
+  delete legacy.data.stats.groupedPreviewImages;
+  delete legacy.data.stats.ungroupedToolImages;
+  delete legacy.data.stats.previewGroups;
+  delete legacy.data.stats.replacedPreviewGroups;
   delete legacy.data.config.maxCumulativeDeferredBase64Bytes;
   const restoredCard = renderStatistics(legacy, { ...opts, expanded: true }, theme)!.render(100).join("\n");
   assert(restoredCard.includes("Pi-reported total tokens: 20"));
@@ -485,6 +489,15 @@ test("Pi SDK sends fewer intermediate image bytes across 55 tool calls and recal
   }
   const stats = optimized.entries().at(-1)!.data.stats;
   assert.equal(stats.successfulRecalls, 1);
+  assert.equal(stats.groupedPreviewImages, 55);
+  assert.equal(stats.ungroupedToolImages, 0, "user attachments and recalls are not preview observations");
+  assert.equal(stats.previewGroups, 1);
+  assert.equal(stats.replacedPreviewGroups, 1);
+  const card = renderStatistics(optimized.entries().at(-1)!, { expanded: false, keyHint: () => "", keyText: () => "" }, { bg: (_name: string, value: string) => value, fg: (_name: string, value: string) => value } as Theme)!.render(100).join("\n");
+  assert(card.includes("55 grouped / 0 ungrouped") && card.includes("1/1 with replacements"));
+  await optimized.session.prompt("/trimmer status");
+  assert.equal(optimized.bodies.length, 57);
+  assert.equal(optimized.entries().at(-1)!.data.stats.groupedPreviewImages, 55);
   console.log(`SDK 60-image workload: ${untrimmed.blocks} → ${trimmed.blocks} blocks; ${untrimmed.bytes} → ${trimmed.bytes} Base64 bytes; ${untrimmed.json} → ${trimmed.json} serialized request bytes; 57 requests each (mock model).`);
 });
 
@@ -500,6 +513,8 @@ test("request budget controls actual SDK payloads in batches and preserves recal
   assert.deepEqual(candidate.bodies.map(visible), [[0], [0, 1], [0, 1, 2], [0, 3], [0, 3, 4], [0, 5], [0, 5, 6], [0, 1, 6]]);
   assert.equal(candidate.entries().at(-1)!.data.stats.successfulRecalls, 1);
   assert.equal(candidate.entries().at(-1)!.data.stats.budgetExceededProjections, 0);
+  assert.equal(candidate.entries().at(-1)!.data.stats.ungroupedToolImages, 6);
+  assert.equal(candidate.entries().at(-1)!.data.stats.replacedPreviewGroups, 0, "budget replacements are not group replacements");
   const persisted = await readFile(candidate.session.sessionManager.getSessionFile()!, "utf8");
   assert([reference, ...previews].every(block => persisted.includes(block.data)));
   const totals = (trial: typeof candidate) => trial.bodies.reduce((sum, body) => sum + [...body.matchAll(/data:image\/[^;"\s]+;base64,([A-Za-z0-9+/=]+)/g)].reduce((bytes, match) => bytes + match[1].length, 0), 0);

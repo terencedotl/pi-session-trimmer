@@ -6,6 +6,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, type AssistantMessage, type ImageContent, type UserMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { findImage, imageId, indexSourceImages, projectImages, PREVIEW_GROUP_DETAIL, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, supportsProjection } from "../src/image-context.ts";
+import { emptyStatistics, recordPreviewUsage } from "../src/statistics.ts";
 
 const image: ImageContent = { type: "image", mimeType: "image/png", data: Buffer.alloc(1024).toString("base64") };
 const user = (content: UserMessage["content"]): UserMessage => ({ role: "user", content, timestamp: 1 });
@@ -261,4 +262,22 @@ test("native read directories and explicit third-party preview groups isolate re
   assert.equal(projectImages(messages, () => true).omittedImages, 1, "only explicit tool declarations work without a native preview root");
   const recalled = [...messages, assistant("toolUse"), result(imageFor(1), "recall", RECALL_TOOL)];
   assert.equal(countImages(projectImages(recalled, () => true, imageId, undefined, "/workspace").messages, imageFor(1)), 1);
+});
+
+test("preview usage distinguishes reused, split, and ungrouped directories without counting repeated requests", () => {
+  const root = "/workspace/previews", view = `${root}/dashboard`;
+  for (const [dirs, expected] of [
+    [[view, view, view], [3, 0, 1, 1]],
+    [[`${root}/v1`, `${root}/v2`, `${root}/v3`], [3, 0, 3, 0]],
+    [[undefined, undefined, undefined], [0, 3, 0, 0]],
+  ] as const) {
+    const history = [user("Inspect"), ...[image, secondImage, thirdImage].flatMap((block, i) => [assistant("toolUse"), {
+      ...result(block, `read-${i}`, "read"), details: dirs[i] ? { [READ_PREVIEW_DIR_DETAIL]: dirs[i] } : undefined,
+    }])];
+    const stats = emptyStatistics();
+    for (const messages of [history.slice(0, 3), history, history, [...history, assistant(), user("Next task")]]) {
+      recordPreviewUsage(stats, projectImages(messages, () => true, imageId, undefined, root).previewUsage);
+    }
+    assert.deepEqual([stats.groupedPreviewImages, stats.ungroupedToolImages, stats.previewGroups, stats.replacedPreviewGroups], expected);
+  }
 });

@@ -12,20 +12,28 @@ import { previewFixtures, runPreviewWorkflow } from "./fixtures/preview-workflow
 test("actual Pi SDK directory previews and grouped custom tool results preserve independent images", async () => {
   const images = await previewFixtures();
   const baseline = await runPreviewWorkflow(undefined, {}, images);
-  const candidate = await runPreviewWorkflow(imageContext, { cacheAware: false }, images, "cold", true);
+  const candidate = await runPreviewWorkflow(imageContext, { cacheAware: false, display: "summary" }, images, "cold", true);
   assert(candidate.summary.base64Bytes < baseline.summary.base64Bytes);
   assert.equal(candidate.summary.originals, baseline.summary.originals);
   assert.equal(candidate.requests.at(-1)!.visible.length, 7);
   assert.equal(baseline.requests.at(-1)!.visible.length, 11);
+  assert.equal(candidate.statistics?.groupedPreviewImages, 8);
+  assert.equal(candidate.statistics?.ungroupedToolImages, 2);
+  assert.equal(candidate.statistics?.previewGroups, 4);
+  assert.equal(candidate.statistics?.replacedPreviewGroups, 4);
   console.log("Directory preview workflow:", JSON.stringify({ baseline: baseline.summary, candidate: candidate.summary }));
 });
 
 test("native reads below automatic session directories support preview replacement without a screenshot extension", async () => {
-  const result = await runPreviewWorkflow(imageContext, { cacheAware: false },
+  const result = await runPreviewWorkflow(imageContext, { cacheAware: false, display: "summary" },
     await previewFixtures(), "cold", true, true);
   assert.equal(result.summary.nativeReadMarkers, 4);
   assert.equal(result.summary.originals, 7);
   assert.equal(result.requests.at(-1)!.visible.length, 5);
+  assert.equal(result.statistics?.groupedPreviewImages, 4);
+  assert.equal(result.statistics?.ungroupedToolImages, 2);
+  assert.equal(result.statistics?.previewGroups, 2);
+  assert.equal(result.statistics?.replacedPreviewGroups, 2);
 });
 
 test("native directory matching uses the first-level view and rejects unrelated or aliased paths", async t => {
@@ -90,6 +98,9 @@ test("session changes isolate preview roots and a failed workspace leaves reads 
   const first = SessionManager.inMemory(cwd), second = SessionManager.inMemory(cwd);
   const a = start(first, "startup");
   assert(a.guidance.includes(a.root));
+  assert(a.guidance.includes("dashboard-desktop/v1.png, dashboard-desktop/v2.png"));
+  assert(a.guidance.includes("never in new first-level groups"));
+  assert(a.guidance.includes("independent evidence, comparisons, and deliverables outside disposable groups"));
   const group = join(a.root, "desktop"), file = join(group, "preview.png");
   await mkdir(group); await writeFile(file, Buffer.from(image.data, "base64"));
   assert.equal(read(file, a.context), group);

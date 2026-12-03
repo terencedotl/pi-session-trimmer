@@ -9,8 +9,8 @@ import { trackWorkspace } from "./session-workspace.ts";
 import { findTextResult, projectTextResults, READ_TEXT_GROUP_DETAIL, RECALL_TEXT_TOOL } from "./text-context.ts";
 import { chooseProjection, remainingDeferredBytes, snapshotProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
-import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection } from "./image-context.ts";
-import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
+import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection, type PreviewUsage } from "./image-context.ts";
+import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordPreviewUsage, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
 export function resolveTrimmerPaths(agentDir: string, options: { configPath?: string; previewBaseDir?: string } = {}) {
   const preferredConfig = join(agentDir, "session-trimmer.json");
@@ -33,6 +33,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   let pending: ReturnType<typeof chooseProjection>["snapshot"];
   let previousBudget: ReadonlyMap<string, string> | undefined;
   let pendingBudget: ReadonlyMap<string, string> | undefined;
+  let pendingPreview: PreviewUsage | undefined;
   let sent = false;
   let pendingDecision: CacheDecision | undefined;
   let cumulativeDeferredBytes = 0;
@@ -43,7 +44,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   let previousText: ReadonlySet<string> | undefined;
   let pendingText: ReadonlySet<string> | undefined;
   const resetCache = () => {
-    previous = undefined; pending = undefined; pendingDecision = undefined; previousBudget = undefined; pendingBudget = undefined; sent = false;
+    previous = undefined; pending = undefined; pendingDecision = undefined; previousBudget = undefined; pendingBudget = undefined; pendingPreview = undefined; sent = false;
     forceTrim = false; cacheWriteSeen = false; longCacheWriteSeen = false; cumulativeDeferredBytes = 0;
     textWarm = false; previousText = undefined; pendingText = undefined;
   };
@@ -122,7 +123,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     const instructions = [workspace.guidance()];
     if (root && !whyBypassed(ctx) && pi.getActiveTools().includes("read")) {
       readPreviewRoot = root;
-      instructions.push(`For disposable iterative image previews only, use ${JSON.stringify(root)}. Create one first-level subdirectory per view, and reuse it for successive iterations of that view. Keep references, independent views, comparisons, and deliverables outside disposable groups. Use the normal shell and read tools.`);
+      instructions.push(`Save disposable iterative image previews under ${JSON.stringify(root)}. Choose one stable first-level subdirectory per view before capturing or rendering its first preview. Reuse that directory for every revision (e.g. dashboard-desktop/v1.png, dashboard-desktop/v2.png); put versions or timestamps in filenames or nested directories, never in new first-level groups. Configure screenshot or render outputs accordingly and read from that group. If a tool fixes its output path, copy only the disposable preview into its group before reading it. Use a separate stable group for another iterative view. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Use normal shell and read tools.`);
     }
     if (root && textEligible(ctx) && pi.getActiveTools().includes("read")) {
       instructions.push(`The same preview directory ${JSON.stringify(root)} may contain disposable successive full text results, one first-level group per logical artifact. Never group independent evidence or partial reads. Historic text can be recalled with ${RECALL_TEXT_TOOL}.`);
@@ -136,8 +137,10 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   pi.on("agent_start", () => { task ??= emptyStatistics(); });
   pi.on("before_provider_request", () => {
     // Count an issued logical projection once, not context previews, retries, or cache-warming replays.
-    if (!task || (!pending && !pendingBudget && !pendingText) || sent) return;
+    if (!task || (!pending && !pendingBudget && !pendingText && !pendingPreview) || sent) return;
     sent = true;
+    const preview = pendingPreview;
+    if (preview) forStats(stats => recordPreviewUsage(stats, preview));
     const bytes = pendingDecision?.deferredBase64Bytes ?? 0;
     cumulativeDeferredBytes = bytes > 0 ? cumulativeDeferredBytes + bytes : 0;
     const decision = pendingDecision;
@@ -182,6 +185,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     pending = undefined;
     pendingDecision = undefined;
     pendingBudget = undefined;
+    pendingPreview = undefined;
     sent = false;
     const tokens = usage.totalTokens;
     if (!Number.isFinite(tokens) || tokens < 0) return;
@@ -250,6 +254,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     pendingDecision = undefined;
     pendingBudget = undefined;
     pendingText = undefined;
+    pendingPreview = undefined;
     sent = false;
     const bypass = whyBypassed(ctx);
     if (bypass || !ctx.model) {
@@ -267,6 +272,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     const usage = full.omittedImages && config.cacheAware && previous ? ctx.getContextUsage() : undefined;
     const pressure = forceTrim || (usage?.tokens != null && usage.contextWindow > 0 && usage.tokens >= 0.85 * usage.contextWindow);
     const { projection, snapshot, decision } = chooseProjection(raw, full, identify, previous, ctx.model, { ...config, readPreviewRoot }, pressure, Date.now(), cumulativeDeferredBytes);
+    pendingPreview = projection.previewUsage.results.length ? projection.previewUsage : undefined;
     forceTrim = false;
     const budgeted = applyImageBudget(projection.messages, () => true, identify, {
       maxImages: config.maxRequestImages,

@@ -147,6 +147,11 @@ function activeTaskStart(messages: AgentMessage[]): number {
 
 const imageReference = (id: string) => `[Image reference ${id}. Use ${RECALL_TOOL} only if not visible.]`;
 
+export interface PreviewUsage {
+  results: { key: string; group?: string; images: number }[];
+  replacedGroups: Set<string>;
+}
+
 export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, readPreviewRoot?: string) {
   const completedThrough = activeTaskStart(messages) - 1;
   let omittedImages = 0;
@@ -154,6 +159,7 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
   const result = messages.slice();
   const includedImages = new Set<string>();
   const activeImages = new Set<string>();
+  const previewUsage: PreviewUsage = { results: [], replacedGroups: new Set() };
   const isRetired = retiredPreviews(messages, completedThrough + 1, identify, readPreviewRoot);
   for (let i = completedThrough + 1; i < messages.length; i++) {
     for (const block of imageBlocks(messages[i]) ?? []) {
@@ -168,13 +174,18 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
     const message = messages[i];
     if (message.role !== "user" && message.role !== "toolResult") continue;
     if (!Array.isArray(message.content)) continue;
+    const active = i > completedThrough;
+    const observe = active && message.role === "toolResult" && !message.isError && message.toolName !== RECALL_TOOL;
+    const group = observe ? previewGroup(message, readPreviewRoot) : undefined;
+    let observedImages = 0;
     const content = message.content.map((block, j) => {
       if (block.type !== "image") return block;
+      if (observe) observedImages++;
       const id = identify(block);
       if (!id) return block;
-      const active = i > completedThrough;
       const firstActive = active && !includedImages.has(id);
-      if (firstActive && !isRetired(i, id)) {
+      const retired = firstActive && isRetired(i, id);
+      if (firstActive && !retired) {
         includedImages.add(id);
         return block;
       }
@@ -187,13 +198,17 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
       }
       omittedImages++;
       omittedBase64Bytes += block.data.length;
+      if (retired && group) previewUsage.replacedGroups.add(group);
       return { type: "text" as const, text };
     });
+    if (observedImages && message.role === "toolResult") {
+      previewUsage.results.push({ key: JSON.stringify([message.toolCallId, message.timestamp]), group, images: observedImages });
+    }
     if (content.some((block, index) => block !== message.content[index])) {
       result[i] = { ...message, content };
     }
   }
-  return { messages: result, omittedImages, omittedBase64Bytes };
+  return { messages: result, omittedImages, omittedBase64Bytes, previewUsage };
 }
 
 export interface RequestImageBudget {

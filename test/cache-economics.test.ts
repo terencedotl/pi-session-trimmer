@@ -183,6 +183,10 @@ test("native read preview groups survive cache deferral and forced trimming", ()
   const policy = { ...defaultCachePolicy, readPreviewRoot: "/workspace/previews" };
   const full = projectImages(raw, () => true, imageId, undefined, policy.readPreviewRoot);
   assert.deepEqual(visibleImages(full.messages), [large]);
-  assert.deepEqual(visibleImages(chooseProjection(raw, full, imageId, warm(first), model, policy, false, 101).projection.messages), [small, large]);
-  assert.deepEqual(visibleImages(chooseProjection(raw, full, imageId, warm(first), model, policy, true, 101).projection.messages), [large]);
+  const deferred = chooseProjection(raw, full, imageId, warm(first), model, policy, false, 101).projection;
+  const forced = chooseProjection(raw, full, imageId, warm(first), model, policy, true, 101).projection;
+  assert.deepEqual(visibleImages(deferred.messages), [small, large]);
+  assert.equal(deferred.previewUsage.replacedGroups.size, 0);
+  assert.deepEqual(visibleImages(forced.messages), [large]);
+  assert.equal(forced.previewUsage.replacedGroups.size, 1);
 });

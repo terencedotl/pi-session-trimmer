@@ -9,6 +9,7 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { PREVIEW_GROUP_DETAIL, READ_PREVIEW_DIR_DETAIL } from "../../src/image-context.ts";
+import { STATS_ENTRY, type StatsEntryData } from "../../src/statistics.ts";
 
 type Extension = (pi: ExtensionAPI, options: { configPath: string; previewBaseDir?: string }) => void;
 const input = (n: number) => `input-${n}.png`;
@@ -126,7 +127,8 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
       const loadedResults = reloaded.getBranch().flatMap(entry => entry.type === "message" && entry.message.role === "toolResult" ? [entry.message] : []);
       assert.deepEqual(loadedResults.map(result => result.details), results.map(result => result.details));
       const sum = (key: "jsonBytes" | "base64Bytes" | "blocks" | "cacheRead") => requests.reduce((n, request) => n + request[key], 0);
-      return { requests, summary: { requests: requests.length, jsonBytes: sum("jsonBytes"), base64Bytes: sum("base64Bytes"), blocks: sum("blocks"), cacheRead: sum("cacheRead"), requiredImages: requests.reduce((n, request) => n + request.required.length, 0), originals: originalIndices.length, nativeReadMarkers: markers.length } };
+      const statistics = manager.getBranch().flatMap(entry => entry.type === "custom" && entry.customType === STATS_ENTRY ? [(entry.data as StatsEntryData).stats] : []).at(-1);
+      return { requests, statistics, summary: { requests: requests.length, jsonBytes: sum("jsonBytes"), base64Bytes: sum("base64Bytes"), blocks: sum("blocks"), cacheRead: sum("cacheRead"), requiredImages: requests.reduce((n, request) => n + request.required.length, 0), originals: originalIndices.length, nativeReadMarkers: markers.length } };
     } finally { session.dispose(); await runtime.settleCredentialWrites(); }
   } finally {
     server.closeAllConnections();

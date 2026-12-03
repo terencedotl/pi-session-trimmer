@@ -5,6 +5,7 @@ import type { EntryRenderer } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { parseArtifactConfig, type ArtifactManifestConfig } from "./artifact-manifest.ts";
 import { defaultCachePolicy, type CacheDecision, type CachePolicy } from "./cache-economics.ts";
+import type { PreviewUsage } from "./image-context.ts";
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
@@ -83,6 +84,10 @@ export function measureProjection(messages: readonly AgentMessage[], projected?:
 export type BypassReason = "disabled" | "model has no image input" | "unsupported or incremental API" | "recall tool unavailable";
 
 export interface TrimStatistics extends ProjectionMetrics {
+  groupedPreviewImages: number;
+  ungroupedToolImages: number;
+  previewGroups: number;
+  replacedPreviewGroups: number;
   omittedTextResults: number;
   omittedTextBytes: number;
   textRecallAttempts: number;
@@ -112,7 +117,25 @@ export interface TrimStatistics extends ProjectionMetrics {
 }
 
 export function emptyStatistics(): TrimStatistics {
-  return { omittedTextResults: 0, omittedTextBytes: 0, textRecallAttempts: 0, successfulTextRecalls: 0, imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, budgetExceededProjections: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
+  return { groupedPreviewImages: 0, ungroupedToolImages: 0, previewGroups: 0, replacedPreviewGroups: 0, omittedTextResults: 0, omittedTextBytes: 0, textRecallAttempts: 0, successfulTextRecalls: 0, imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, budgetExceededProjections: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
+}
+
+// Keep observation identities in memory only; durable cards contain counts.
+const previewObservations = new WeakMap<TrimStatistics, { results: Set<string>; groups: Set<string>; replaced: Set<string> }>();
+
+export function recordPreviewUsage(stats: TrimStatistics, usage: PreviewUsage): void {
+  let seen = previewObservations.get(stats);
+  if (!seen) previewObservations.set(stats, seen = { results: new Set(), groups: new Set(), replaced: new Set() });
+  for (const result of usage.results) {
+    if (result.group) seen.groups.add(result.group);
+    if (seen.results.has(result.key)) continue;
+    seen.results.add(result.key);
+    if (result.group) stats.groupedPreviewImages += result.images;
+    else stats.ungroupedToolImages += result.images;
+  }
+  for (const group of usage.replacedGroups) seen.replaced.add(group);
+  stats.previewGroups = seen.groups.size;
+  stats.replacedPreviewGroups = seen.replaced.size;
 }
 
 export function recordProjection(stats: TrimStatistics, metrics: ProjectionMetrics, bypass?: BypassReason): void {
@@ -153,6 +176,7 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
   box.addChild(new Text(`${theme.fg("accent", "Session Trimmer")} · ${scope}`, 0, 0));
   if (data.scope === "session") box.addChild(new Text(`Trimming: ${data.config.enabled ? "on" : "off"} · Image projection: ${data.bypass ? "bypassed" : "eligible"} · Auto display: ${data.config.display}`, 0, 0));
   box.addChild(new Text(`Image blocks ${s.imageBlocks} → ${s.imageBlocks - s.omittedImages} · ${s.omittedImages} replaced · Base64 omitted ${formatBytes(s.omittedBase64Bytes)}${percent}`, 0, 0));
+  if ((s.groupedPreviewImages ?? 0) + (s.ungroupedToolImages ?? 0) > 0) box.addChild(new Text(`Tool images: ${s.groupedPreviewImages} grouped / ${s.ungroupedToolImages} ungrouped · Preview groups: ${s.replacedPreviewGroups}/${s.previewGroups} with replacements`, 0, 0));
   if (s.budgetImages > 0) box.addChild(new Text(`Request budget: ${s.budgetImages} image(s) replaced · ${formatBytes(s.budgetBytes)} removed (target ${data.config.maxRequestImages || "off"} images / ${data.config.maxRequestImageBytes ? formatBytes(data.config.maxRequestImageBytes) : "off"})`, 0, 0));
   if (s.budgetExceededProjections > 0) box.addChild(new Text(`Request budget exceeded in ${s.budgetExceededProjections} projection(s); protected images retained.`, 0, 0));
   if (s.omittedTextResults > 0) box.addChild(new Text(`Text results ${s.omittedTextResults} replaced · net text omitted ${formatBytes(s.omittedTextBytes)}`, 0, 0));
