@@ -90,7 +90,7 @@ test("session changes isolate preview roots and a failed workspace leaves reads 
     fire("session_start", { reason }, context);
     const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
     fire("before_agent_start", prompt, context);
-    const root = join(base, manager.getSessionId(), "workspace", "previews");
+    const root = join(base, manager.getSessionId(), "previews");
     return { context, root, guidance: prompt.systemPromptOptions.sections.image_context_trimmer };
   };
   const image = (await previewFixtures())[0];
@@ -118,6 +118,6 @@ test("session changes isolate preview roots and a failed workspace leaves reads 
   const failed = start(blocked, "new");
   assert.equal(failed.guidance, undefined);
   assert.equal(read(file, failed.context), undefined);
-  assert.equal(existsSync(join(outside, "workspace")), false);
+  assert.equal(existsSync(join(outside, "previews")), false);
   assert.equal(warnings.length, 1);
 });

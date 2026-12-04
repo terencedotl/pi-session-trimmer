@@ -15,15 +15,18 @@ import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTex
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
 
 type Step = {name: string; args: object} | ((request: string) => {name: string; args: object});
-async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string, vision = false, factory: typeof imageContext | null = imageContext) {
+async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string, vision = false, factory: typeof imageContext | null = imageContext, layout: "current" | "previous" = "current") {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "trimmer-lifecycle-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const agentDir = join(cwd, "agent"), configPath = join(agentDir, "config.json");
   await mkdir(agentDir);
-  await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...config }));
+  const {sandboxMode, workspaceBaseDir} = config as {sandboxMode?: boolean; workspaceBaseDir?: string};
+  const base = workspaceBaseDir ?? (sandboxMode ? join(cwd, "sandbox") : join(agentDir, "session-trimmer", "sessions"));
+  await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...config, ...(sandboxMode && !workspaceBaseDir ? {workspaceBaseDir: base} : {}) }));
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
-  const workspace = join(agentDir, "session-trimmer", "sessions", manager.getSessionId(), "workspace");
-  const manifestPath = join(workspace, "..", "artifacts.json");
+  const workspace = sandboxMode ? base : join(base, manager.getSessionId(), ...(layout === "previous" ? ["workspace"] : []));
+  const intermediates = sandboxMode ? join(workspace, ".trimmer") : workspace;
+  const manifestPath = sandboxMode ? join(intermediates, "artifacts.json") : join(workspace, "artifacts.json");
   const bodies: string[] = [];
   const queue: Step[] = [];
   let serverError: unknown;
@@ -62,7 +65,7 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
   const errors: string[] = [];
   await session.bindExtensions({onError: error => errors.push(error.error)});
   t.after(() => assert.deepEqual(errors, []));
-  return {cwd, workspace, manager, bodies, session, manifest: async (): Promise<PathManifest> => JSON.parse(await readFile(manifestPath, "utf8")), async run(...steps: Step[]) {
+  return {cwd, workspace, intermediates, manager, bodies, session, manifest: async (): Promise<PathManifest> => JSON.parse(await readFile(manifestPath, "utf8")), async run(...steps: Step[]) {
     queue.push(...steps);
     await session.prompt("Complete the fixed task.");
     if (serverError) throw serverError;
@@ -74,7 +77,7 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
 const paths = (args: object) => ({ name: PATH_TOOL, args });
 
 test("Pi SDK: native files, recursive persistence, independent upload, explicit settlement and simulated restoration", async t => {
-  const f = await fixture(t, { enabled: false });
+  const f = await fixture(t, { enabled: false, sandboxMode: true });
   const bash = {name: "bash", args: {command: `cd ${JSON.stringify(f.workspace)} && mkdir -p scripts output drafts reports && printf source > scripts/build.py && printf slides > output/final.pptx && printf draft > drafts/v1.pptx && printf report > reports/check.txt`}};
   const final = await f.run(bash,
     paths({persist: {add: ["scripts", "drafts/"]}}),
@@ -104,8 +107,19 @@ test("Pi SDK: native files, recursive persistence, independent upload, explicit 
   assert.equal((await f.manifest()).ready, false);
 });
 
+test("ordinary session defaults to intermediate-only guidance and leaves final output in the project", async t => {
+  const f = await fixture(t);
+  await f.run({name: "write", args: {path: join(f.cwd, "docs/report.md"), content: "final"}});
+  assert.equal(await readFile(join(f.cwd, "docs/report.md"), "utf8"), "final");
+  assert(!f.session.getActiveToolNames().includes(PATH_TOOL));
+  assert(f.bodies[0].includes("not user-facing deliverables"));
+  assert(f.bodies[0].includes(f.intermediates));
+  await assert.rejects(f.manifest());
+  await assert.rejects(lstat(join(f.workspace, "workspace")));
+});
+
 test("path management can be independently disabled without exposing its model tool", async t => {
-  const f = await fixture(t, {artifactPaths: false});
+  const f = await fixture(t, {sandboxMode: true, artifactPaths: false});
   const final = await f.run();
   assert(!f.session.getActiveToolNames().includes(PATH_TOOL));
   assert(!f.session.getActiveToolNames().includes(RECALL_TEXT_TOOL));
@@ -114,7 +128,7 @@ test("path management can be independently disabled without exposing its model t
 });
 
 test("empty whitelist requires confirmation; aliases and changed types are rejected", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, {sandboxMode: true});
   await f.run();
   assert.equal((await f.manifest()).ready, false);
   await f.run(paths({confirm: true}));
@@ -124,6 +138,8 @@ test("empty whitelist requires confirmation; aliases and changed types are rejec
   await symlink(join(f.cwd, "outside.txt"), join(f.workspace, "alias.txt"));
   assert.throws(() => inspectPath(f.workspace, "alias.txt"));
   assert.throws(() => inspectPath(f.workspace, "/etc"));
+  assert.throws(() => inspectPath(f.workspace, ".trimmer/artifacts.json"), /metadata/);
+  assert.throws(() => inspectPath(f.workspace, ".trimmer/"), /metadata/);
   assert.throws(() => inspectPath(f.workspace, "previews/../previews"));
   await f.run(paths({upload: {add: ["alias.txt"]}, confirm: true}));
   assert.equal((await f.manifest()).ready, false);
@@ -134,7 +150,7 @@ const newText = "new-current-version-evidence ".repeat(100);
 const independentText = "independent-evidence ".repeat(100);
 async function textWorkflow(t: TestContext, config: object, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void) {
   const f = await fixture(t, config, before, after);
-  const group = join(f.workspace, "previews", "document");
+  const group = join(f.intermediates, "previews", "document");
   await mkdir(group);
   await writeFile(join(group, "old.txt"), oldText);
   await writeFile(join(group, "new.txt"), newText);
@@ -152,7 +168,7 @@ test("text-only Pi model: old full read is replaced, independent/latest results 
   assert(final.includes(independentText));
   const id = final.match(/Context result reference ([a-f0-9]{64})/)?.[1];
   assert(id);
-  await writeFile(join(f.workspace, "previews/document/old.txt"), "overwritten");
+  await writeFile(join(f.intermediates, "previews/document/old.txt"), "overwritten");
   const after = await f.run({name: RECALL_TEXT_TOOL, args: {id}});
   assert(after.includes(oldText), "recall must use historical session result, not current disk content");
   assert((await readFile(f.manager.getSessionFile()!, "utf8")).includes(oldText));
@@ -161,7 +177,7 @@ test("text-only Pi model: old full read is replaced, independent/latest results 
 
 test("native partial reads are not treated as replaceable full text results", async t => {
   const f = await fixture(t, {trimTextResults: true});
-  const group = join(f.workspace, "previews", "document");
+  const group = join(f.intermediates, "previews", "document");
   await mkdir(group);
   await writeFile(join(group, "old.txt"), oldText + "\nsecond line");
   await writeFile(join(group, "new.txt"), newText);
@@ -174,7 +190,7 @@ test("native partial reads are not treated as replaceable full text results", as
 });
 
 test("artifact-only mode does not replace text or images, even if text trimming was configured", async t => {
-  const f = await textWorkflow(t, {enabled: false, trimTextResults: true});
+  const f = await textWorkflow(t, {enabled: false, trimTextResults: true, sandboxMode: true});
   assert(f.bodies.at(-1)!.includes(oldText));
   assert(!f.bodies.at(-1)!.includes("Context result reference"));
   await f.run(paths({persist: {add: ["reference.txt"]}, confirm: true}));
@@ -210,7 +226,7 @@ test("text generations: parallel batches, errors, mixed groups and warm deferral
   assert.equal(projectTextResults([step, first, parallel], raw, {allowNew: true}).omittedResults, 0);
 });
 
-for (const layout of ["sessions", "root"] as const) test(`path state survives restart and protects branches in ${layout} layout`, async t => {
+test("sandbox path state survives restart and protects branches", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-path-state-")));
   t.after(() => rm(root, {recursive: true, force: true}));
   const baseDir = join(root, "managed");
@@ -220,7 +236,7 @@ for (const layout of ["sessions", "root"] as const) test(`path state survives re
     let tool: any;
     const pi = {on: (name: string, fn: Function) => hooks.set(name, [...hooks.get(name) ?? [], fn]), registerTool: (value: any) => { tool = value; }, appendEntry: (type: string, data: unknown) => manager.appendCustomEntry(type, data), getActiveTools: () => [PATH_TOOL]} as unknown as ExtensionAPI;
     const ctx = {sessionManager: manager, ui: {notify: (message: string) => warnings.push(message)}} as unknown as ExtensionContext;
-    const tracker = trackWorkspace(pi, () => ({base: baseDir, layout}), () => true, () => true);
+    const tracker = trackWorkspace(pi, () => ({base: baseDir, sandboxMode: true}), () => true, () => true);
     const fire = (name: string, event: object = {}) => { for (const fn of hooks.get(name) ?? []) fn(event, ctx); };
     fire("session_start");
     const workspace = tracker.workspace;
@@ -248,22 +264,15 @@ for (const layout of ["sessions", "root"] as const) test(`path state survives re
   const priorManifest = await branch.manifest();
   manager.createBranchedSession(manager.getLeafId()!);
   const b = make(manager);
-  if (layout === "sessions") {
-    b.fire("agent_start"); await b.update({confirm: true}); b.settle();
-    assert.deepEqual((await b.manifest()).persistPaths, []);
-    assert.notEqual(a.workspace.root, b.workspace!.root);
-    assert.deepEqual(b.warnings, []);
-  } else {
-    assert.equal(b.workspace, undefined);
-    assert.equal(b.warnings.length, 1);
-    await assert.rejects(b.update({confirm: true}), /unavailable/);
-    assert.deepEqual(await branch.manifest(), priorManifest);
-  }
+  assert.equal(b.workspace, undefined);
+  assert.equal(b.warnings.length, 1);
+  await assert.rejects(b.update({confirm: true}), /unavailable/);
+  assert.deepEqual(await branch.manifest(), priorManifest);
 });
 
 // An explicit local, pinned package path lets maintainers repeat the co-loading check without adding a runtime dependency.
 if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load in artifact-only mode", async t => {
-  const f = await fixture(t, {enabled: false}, undefined, undefined, process.env.TRIMMER_COMPAT_ENTRY);
+  const f = await fixture(t, {enabled: false, sandboxMode: true}, undefined, undefined, process.env.TRIMMER_COMPAT_ENTRY);
   const expectedTools = (process.env.TRIMMER_COMPAT_EXPECT_TOOLS ?? "").split(",").filter(Boolean);
   for (const tool of expectedTools) assert(f.session.getAllTools().some(info => info.name === tool), `External tool missing: ${tool}`);
   await writeFile(join(f.workspace, "deliverable.txt"), "deliverable");
@@ -278,8 +287,8 @@ if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load in artifa
 
 if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load with image trimming", async t => {
   const images = (await previewFixtures()).slice(0, 2);
-  const f = await fixture(t, {compactionGuard: false}, undefined, undefined, process.env.TRIMMER_COMPAT_ENTRY, true);
-  const group = join(f.workspace, "previews", "slide");
+  const f = await fixture(t, {compactionGuard: false, sandboxMode: true}, undefined, undefined, process.env.TRIMMER_COMPAT_ENTRY, true);
+  const group = join(f.intermediates, "previews", "slide");
   await mkdir(group);
   for (const [i, image] of images.entries()) await writeFile(join(group, `${i}.png`), Buffer.from(image.data, "base64"));
   const final = await f.run({name: "read", args: {path: join(group, "0.png")}}, {name: "read", args: {path: join(group, "1.png")}});
@@ -289,7 +298,7 @@ if (process.env.TRIMMER_COMPAT_ENTRY) test("external extension co-load with imag
   for (const image of images) assert(original.includes(image.data));
 });
 
-test("renamed extension honors legacy configuration and keeps existing workspace paths", async t => {
+test("session directories use the current configuration and do not migrate old files", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "session-trimmer-rename-")));
   t.after(() => rm(root, {recursive: true, force: true}));
   const preferred = join(root, "session-trimmer.json"), legacy = join(root, "image-context-trimmer.json");
@@ -298,9 +307,9 @@ test("renamed extension honors legacy configuration and keeps existing workspace
   await writeFile(legacy, '{"artifactPaths":false}');
   await mkdir(legacyBase, {recursive: true});
   await writeFile(join(legacyBase, "keep.txt"), "existing");
-  assert.deepEqual(resolveTrimmerPaths(root), {configPath: legacy, previewBaseDir: legacyBase});
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer", "sessions")});
   await writeFile(preferred, '{}');
-  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: legacyBase});
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer", "sessions")});
   assert.equal(await readFile(join(legacyBase, "keep.txt"), "utf8"), "existing");
   assert.deepEqual(resolveTrimmerPaths(root, {configPath: join(root, "custom.json"), previewBaseDir: join(root, "custom")}), {configPath: join(root, "custom.json"), previewBaseDir: join(root, "custom")});
 });
@@ -314,8 +323,8 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
   const reference = "independent-document-reference ".repeat(400);
   const trials = [];
   for (const [name, factory] of [["no-extension", null], [previousVersion, previous], [candidateVersion, imageContext]] as const) {
-    const f = await fixture(t, {trimTextResults: true}, undefined, undefined, undefined, false, factory);
-    const group = join(f.workspace, "previews", "document");
+    const f = await fixture(t, {trimTextResults: true}, undefined, undefined, undefined, false, factory, name === previousVersion ? "previous" : "current");
+    const group = join(f.intermediates, "previews", "document");
     await mkdir(group, {recursive: true});
     for (const [i, text] of versions.entries()) await writeFile(join(group, `version-${i+1}.txt`), text);
     await writeFile(join(f.workspace, "reference.txt"), reference);
@@ -341,40 +350,46 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
 });
 
 for (const mode of [
-  {name: "configured default", configured: true, sdk: false, perSession: true},
-  {name: "configured single-session sandbox", configured: false, sdk: false, perSession: false},
-  {name: "SDK override keeps its default nesting", configured: false, sdk: true, perSession: true},
-  {name: "SDK single-session sandbox", configured: true, sdk: true, perSession: false},
+  {name: "configured local", sdk: false, sandbox: false},
+  {name: "configured sandbox", sdk: false, sandbox: true},
+  {name: "SDK local", sdk: true, sandbox: false},
+  {name: "SDK sandbox", sdk: true, sandbox: true},
 ]) test(`custom workspace: ${mode.name}`, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-custom-base-")));
   t.after(() => rm(root, {recursive: true, force: true}));
   const configuredBase = join(root, "configured"), sdkBase = join(root, "sdk");
-  const factory: typeof imageContext = mode.sdk ? (pi, options) => imageContext(pi, {...options, previewBaseDir: sdkBase, ...(!mode.perSession ? {workspacePerSession: false} : {})}) : imageContext;
-  const config = {enabled: !mode.perSession, workspaceBaseDir: configuredBase, ...(mode.configured ? {} : {workspacePerSession: false})};
-  const f = await fixture(t, config, undefined, undefined, undefined, !mode.perSession, factory);
+  const factory: typeof imageContext = mode.sdk ? (pi, options) => imageContext(pi, {...options, previewBaseDir: sdkBase, sandboxMode: mode.sandbox}) : imageContext;
+  const config = {workspaceBaseDir: configuredBase, sandboxMode: mode.sdk ? !mode.sandbox : mode.sandbox};
+  const f = await fixture(t, config, undefined, undefined, undefined, true, factory);
   const base = mode.sdk ? sdkBase : configuredBase;
-  const sessionDir = mode.perSession ? join(base, f.manager.getSessionId()) : base;
-  const workspace = mode.perSession ? join(sessionDir, "workspace") : base;
-  await writeFile(join(workspace, "deliverable.txt"), "deliverable");
-  if (!mode.perSession) {
-    assert.equal((await lstat(join(workspace, "previews"))).isDirectory(), true);
+  const workspace = mode.sandbox ? base : join(base, f.manager.getSessionId());
+  const intermediates = mode.sandbox ? join(workspace, ".trimmer") : workspace;
+  const previewDir = join(intermediates, "previews");
+  assert.equal((await lstat(previewDir)).isDirectory(), true);
+  const output = join(mode.sandbox ? workspace : f.cwd, "docs", "deliverable.txt");
+  const draft = join(intermediates, "scripts", "build.txt");
+  const steps = [{name: "write", args: {path: output, content: "deliverable"}}, {name: "write", args: {path: draft, content: "draft"}}];
+  if (mode.sandbox) {
+    const request = await f.run(...steps, paths({persist: {add: [".trimmer/scripts/", "docs/"]}, upload: {add: ["docs/deliverable.txt"]}, confirm: true}));
+    assert(request.includes(workspace));
+    const manifest: PathManifest = JSON.parse(await readFile(join(intermediates, "artifacts.json"), "utf8"));
+    assert.equal(manifest.ready, true);
+    assert.equal(manifest.sessionId, f.manager.getSessionId());
+    assert.deepEqual(manifest.persistPaths, [".trimmer/scripts/", "docs/"]);
+    assert.deepEqual(manifest.uploadPaths, ["docs/deliverable.txt"]);
     await assert.rejects(lstat(join(base, f.manager.getSessionId())));
-    const images = (await previewFixtures()).slice(0, 2);
-    const group = join(workspace, "previews", "slide");
-    await mkdir(group);
-    for (const [i, image] of images.entries()) await writeFile(join(group, `${i}.png`), Buffer.from(image.data, "base64"));
-    const final = await f.run({name: "read", args: {path: join(group, "0.png")}}, {name: "read", args: {path: join(group, "1.png")}});
-    assert(final.includes(images[1].data));
-    assert(!final.includes(images[0].data));
+    await f.run(paths({upload: {add: [".trimmer/"]}, confirm: true}));
+    assert.equal(JSON.parse(await readFile(join(intermediates, "artifacts.json"), "utf8")).ready, false);
+  } else {
+    const request = await f.run(...steps);
+    assert(request.includes(intermediates));
+    assert(request.includes("not user-facing deliverables"));
+    assert(!request.includes(PATH_TOOL));
+    assert(!f.session.getActiveToolNames().includes(PATH_TOOL));
+    await assert.rejects(lstat(join(intermediates, "artifacts.json")));
   }
-  const request = await f.run(paths({persist: {add: ["deliverable.txt"]}, upload: {add: ["deliverable.txt"]}, confirm: true}));
-  assert(request.includes(workspace));
-  const manifest: PathManifest = JSON.parse(await readFile(join(sessionDir, "artifacts.json"), "utf8"));
-  assert.equal(manifest.ready, true);
-  assert.equal(manifest.sessionId, f.manager.getSessionId());
-  assert.deepEqual(manifest.persistPaths, ["deliverable.txt"]);
-  assert.deepEqual(manifest.uploadPaths, ["deliverable.txt"]);
-  await assert.rejects(f.manifest());
+  assert.equal(await readFile(output, "utf8"), "deliverable");
+  assert.equal(await readFile(draft, "utf8"), "draft");
   if (mode.sdk) await assert.rejects(lstat(configuredBase));
 });
 
@@ -385,15 +400,15 @@ test("configured base supports both layouts and resolves an existing directory a
   await mkdir(configuredBase);
   const alias = join(root, "alias");
   await symlink(configuredBase, alias, process.platform === "win32" ? "junction" : "dir");
-  const configured = createWorkspace(alias, "session-a", "root");
+  const configured = createWorkspace(alias, "session-a", true);
   assert.equal(configured.root, configuredBase);
-  assert.equal(configured.directory, configuredBase);
-  assert.equal(configured.previews, join(configuredBase, "previews"));
+  assert.equal(configured.directory, join(configuredBase, ".trimmer"));
+  assert.equal(configured.previews, join(configuredBase, ".trimmer", "previews"));
   assert.equal((await lstat(configured.previews)).isDirectory(), true);
   await writeFile(join(configured.root, "result.txt"), "result");
   assert.equal(inspectPath(configured.root, "result.txt"), "result.txt");
   const nested = createWorkspace(alias, "session-b");
-  assert.equal(nested.root, join(configuredBase, "session-b", "workspace"));
+  assert.equal(nested.root, join(configuredBase, "session-b"));
   assert.equal(nested.directory, join(configuredBase, "session-b"));
   assert.equal(nested.previews, join(nested.root, "previews"));
 });
@@ -405,20 +420,20 @@ test("Pi session IDs with dots remain distinct and invalid IDs cannot create wor
   for (const id of ["A", "task.v1", "task-v1", "task_v1"]) {
     assert.equal(SessionManager.inMemory(root, {id}).getSessionId(), id);
     const workspace = createWorkspace(base, id);
-    assert.equal(workspace.root, join(base, id, "workspace"));
+    assert.equal(workspace.root, join(base, id));
     assert.equal(workspace.sessionId, id);
   }
-  assert.equal(createWorkspace(join(root, "direct"), "task.v1", "root").sessionId, "task.v1");
+  assert.equal(createWorkspace(join(root, "direct"), "task.v1", true).sessionId, "task.v1");
   const blocked = join(root, "blocked");
   for (const id of ["", ".", "..", "task/next", "task\\next", ".task", "task.", "-task", "task_", "task\n"]) {
     assert.throws(() => createWorkspace(blocked, id), /Invalid session ID/);
-    assert.throws(() => createWorkspace(blocked, id, "root"), /Invalid session ID/);
+    assert.throws(() => createWorkspace(blocked, id, true), /Invalid session ID/);
   }
   await assert.rejects(lstat(blocked));
 });
 
-test("SDK direct workspace requires an explicit absolute base", () => {
+test("SDK sandbox requires an explicit absolute base", () => {
   const pi = {} as ExtensionAPI;
-  assert.throws(() => imageContext(pi, {workspacePerSession: false}), /requires previewBaseDir/);
-  assert.throws(() => imageContext(pi, {previewBaseDir: ".", workspacePerSession: false}), /requires an absolute previewBaseDir/);
+  assert.throws(() => imageContext(pi, {sandboxMode: true}), /requires previewBaseDir/);
+  assert.throws(() => imageContext(pi, {previewBaseDir: ".", sandboxMode: true}), /must be an absolute directory path/);
 });

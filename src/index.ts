@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -13,20 +12,15 @@ import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projec
 import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordPreviewUsage, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
 export function resolveTrimmerPaths(agentDir: string, options: { configPath?: string; previewBaseDir?: string } = {}) {
-  const preferredConfig = join(agentDir, "session-trimmer.json");
-  const legacyConfig = join(agentDir, "image-context-trimmer.json");
-  const configPath = options.configPath ?? (!existsSync(preferredConfig) && existsSync(legacyConfig) ? legacyConfig : preferredConfig);
-  const legacyBase = join(dirname(configPath), "image-context-trimmer", "sessions");
-  // Keep the existing workspace root so recorded artifact paths still resolve after an upgrade.
-  const previewBaseDir = resolve(options.previewBaseDir ?? (existsSync(legacyBase) ? legacyBase : join(dirname(configPath), "session-trimmer", "sessions")));
+  const configPath = options.configPath ?? join(agentDir, "session-trimmer.json");
+  const previewBaseDir = resolve(options.previewBaseDir ?? join(dirname(configPath), "session-trimmer", "sessions"));
   return { configPath, previewBaseDir };
 }
 
-export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string; workspacePerSession?: boolean } = {}): void {
-  if (options.workspacePerSession !== undefined && (typeof options.workspacePerSession !== "boolean" || options.previewBaseDir === undefined)) {
-    throw new Error("SDK workspacePerSession must be a boolean and requires previewBaseDir.");
-  }
-  if (options.workspacePerSession === false && !isAbsolute(options.previewBaseDir!)) throw new Error("SDK workspacePerSession: false requires an absolute previewBaseDir.");
+export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string; sandboxMode?: boolean } = {}): void {
+  if (options.sandboxMode !== undefined && typeof options.sandboxMode !== "boolean") throw new Error("SDK sandboxMode must be a boolean.");
+  if (options.previewBaseDir !== undefined && (!isAbsolute(options.previewBaseDir) || options.previewBaseDir.includes("\0"))) throw new Error("SDK previewBaseDir must be an absolute directory path.");
+  if (options.sandboxMode === true && options.previewBaseDir === undefined) throw new Error("SDK sandboxMode: true requires previewBaseDir.");
   const { configPath, previewBaseDir } = resolveTrimmerPaths(getAgentDir(), options);
   let config = { ...defaultConfig };
   try { config = readTrimConfig(configPath); } catch { config.artifactPaths = false; }
@@ -104,12 +98,12 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       ctx.ui.notify(`Invalid Session Trimmer config (${configPath}); using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
-  const workspace = trackWorkspace(pi, () => {
-    const sdkOverride = options.previewBaseDir !== undefined;
-    const base = sdkOverride ? previewBaseDir : config.workspaceBaseDir ?? previewBaseDir;
-    const perSession = sdkOverride ? options.workspacePerSession ?? true : config.workspacePerSession;
-    return { base, layout: perSession ? "sessions" : "root" };
-  }, () => config.enabled || config.artifactPaths, () => config.artifactPaths);
+  const sandboxMode = () => options.sandboxMode ?? config.sandboxMode;
+  const usePaths = () => sandboxMode() && config.artifactPaths;
+  const workspace = trackWorkspace(pi, () => ({
+    base: options.previewBaseDir !== undefined ? previewBaseDir : config.workspaceBaseDir ?? previewBaseDir,
+    sandboxMode: sandboxMode(),
+  }), () => config.enabled || usePaths(), usePaths);
   pi.on("tool_result", (event, ctx) => {
     const root = workspace.workspace?.previews;
     if (!root || event.toolName !== "read" || event.isError || event.parentToolCallId ||

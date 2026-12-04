@@ -6,7 +6,9 @@ import { writeSnapshot } from "./artifact-manifest.ts";
 import { isValidSessionId } from "./session-id.ts";
 
 export const PATH_TOOL = "trimmer_update_artifact_paths";
-const PATH_ENTRY = "image-context-trimmer-paths";
+const PATH_ENTRY = "session-trimmer-sandbox-paths";
+const SANDBOX_DIRECTORY = ".trimmer";
+const MANIFEST = "artifacts.json";
 
 export interface ArtifactPaths {
   persistPaths: string[];
@@ -26,15 +28,8 @@ export interface SessionWorkspace {
   directory: string;
   root: string;
   previews: string;
+  sandboxMode: boolean;
 }
-
-/**
- * How a base becomes a workspace. `root` uses the base directory itself: artifacts.json and previews/ sit
- * beside the files written there, which is what a project directory or a mounted sandbox workspace wants.
- * `sessions` nests `<session-id>/workspace` below the base and is kept for SDK hosts that already place the
- * base that way.
- */
-export type WorkspaceLayout = "sessions" | "root";
 
 const emptyPaths = (): ArtifactPaths => ({ persistPaths: [], uploadPaths: [] });
 const unique = (paths: string[]) => [...new Set(paths)].sort();
@@ -46,18 +41,13 @@ function directory(parent: string, name: string): string {
   return path;
 }
 
-export function createWorkspace(base: string, sessionId: string, layout: WorkspaceLayout = "sessions"): SessionWorkspace {
+export function createWorkspace(base: string, sessionId: string, sandboxMode = false): SessionWorkspace {
   if (!isValidSessionId(sessionId)) throw new Error("Invalid session ID.");
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  // Resolve the configured base once; all managed paths use its canonical location.
   const canonicalBase = realpathSync(base);
   if (!lstatSync(canonicalBase).isDirectory()) throw new Error("Workspace path is not a directory.");
-  if (layout === "root") {
-    return { sessionId, directory: canonicalBase, root: canonicalBase, previews: directory(canonicalBase, "previews") };
-  }
-  const session = directory(canonicalBase, sessionId);
-  const root = directory(session, "workspace");
-  return { sessionId, directory: session, root, previews: directory(root, "previews") };
+  const intermediates = directory(canonicalBase, sandboxMode ? SANDBOX_DIRECTORY : sessionId);
+  return { sessionId, directory: intermediates, root: sandboxMode ? canonicalBase : intermediates, previews: directory(intermediates, "previews"), sandboxMode };
 }
 
 function normalizePath(path: string): string {
@@ -70,6 +60,8 @@ function normalizePath(path: string): string {
 
 export function inspectPath(root: string, path: string): string {
   const normalized = normalizePath(path);
+  const manifest = SANDBOX_DIRECTORY + "/" + MANIFEST;
+  if (normalized === SANDBOX_DIRECTORY || normalized === manifest || normalized.startsWith(manifest + ".")) throw new Error("Trimmer manifest metadata is not an artifact path.");
   const candidate = join(root, ...normalized.split("/"));
   if (relative(root, candidate).split(sep).join("/") !== normalized || realpathSync(candidate) !== candidate || realpathSync(root) !== root) {
     throw new Error("Artifact path must be within this workspace without symlinks.");
@@ -114,7 +106,7 @@ function recordedPaths(ctx: ExtensionContext, workspace: SessionWorkspace) {
   return { current, protectedPaths };
 }
 
-export function trackWorkspace(pi: ExtensionAPI, getBase: () => { base: string; layout: WorkspaceLayout }, useWorkspace: () => boolean, usePaths: () => boolean) {
+export function trackWorkspace(pi: ExtensionAPI, getBase: () => { base: string; sandboxMode: boolean }, useWorkspace: () => boolean, usePaths: () => boolean) {
   let active: { ctx: ExtensionContext; workspace: SessionWorkspace; revision?: number; ready: boolean; usable: boolean } | undefined;
   let paths = emptyPaths();
   let protectedPaths: string[] = [];
@@ -134,7 +126,7 @@ export function trackWorkspace(pi: ExtensionAPI, getBase: () => { base: string; 
     const manifest: PathManifest = { schemaVersion: 2, sessionId: workspace.sessionId, revision: 0, updatedAt: new Date().toISOString(), ready, persistPaths, uploadPaths };
     try {
       if (realpathSync(workspace.directory) !== workspace.directory) throw new Error("Session directory changed.");
-      active.revision = writeSnapshot(join(workspace.directory, "artifacts.json"), manifest, active.revision);
+      active.revision = writeSnapshot(join(workspace.directory, MANIFEST), manifest, active.revision);
       active.ready = ready;
     } catch (error) { active.usable = false; warn(ctx, error); }
   };
@@ -151,14 +143,14 @@ export function trackWorkspace(pi: ExtensionAPI, getBase: () => { base: string; 
     paths = emptyPaths(); protectedPaths = []; reset();
     if (!useWorkspace()) return;
     try {
-      const { base, layout } = getBase();
-      const workspace = createWorkspace(base, ctx.sessionManager.getSessionId(), layout);
+      const { base, sandboxMode } = getBase();
+      const workspace = createWorkspace(base, ctx.sessionManager.getSessionId(), sandboxMode);
       active = { ctx, workspace, ready: false, usable: true };
       // Invalidate an existing ready snapshot even if restoring the session records fails.
       publish(false);
       load();
-      // A directly managed directory belongs to one session; do not group its previews after a failed claim.
-      if (layout === "root" && !active.usable) active = undefined;
+      // A sandbox belongs to one session; do not group its previews after a failed claim.
+      if (sandboxMode && !active.usable) active = undefined;
     } catch (error) { warn(ctx, error); }
   });
   pi.on("agent_start", () => { reset(); publish(false); });
@@ -198,8 +190,14 @@ export function trackWorkspace(pi: ExtensionAPI, getBase: () => { base: string; 
   return {
     get workspace() { return active?.workspace; },
     guidance() {
-      if (!active || !usePaths() || !active.usable || !pi.getActiveTools().includes(PATH_TOOL)) return "";
-      return `Use ${JSON.stringify(active.workspace.root)} for session-generated artifacts. Organize build inputs, editable sources, outputs and disposable drafts in separate subdirectories as needed. The host may persist only paths listed by ${PATH_TOOL} after a successful confirmed task. Keep user inputs and external project files under their existing host policy. Add required paths as you work; list deliverables separately for upload. Confirm both lists after all artifact operations when you want the host to use them. For unrelated tasks, no confirmation is needed. Unconfirmed runs preserve the workspace. Call the tool without changes to inspect the current lists.`;
+      if (!active || !active.usable) return "";
+      const { workspace } = active;
+      const intermediates = `Use ${JSON.stringify(workspace.directory)} for temporary drafts, build scripts and other intermediate files, not user-facing deliverables. Do not relocate existing project files or inputs.`;
+      if (!workspace.sandboxMode) return `${intermediates} Save final output to the user-specified path or existing project location; otherwise use the current working directory.`;
+      const sandbox = `Keep generated files, including final deliverables, within the sandbox workspace ${JSON.stringify(workspace.root)}. ${intermediates} Choose final output locations according to the user request and project conventions within that workspace; otherwise use the current working directory if it is inside the sandbox, or the sandbox root.`;
+      if (!usePaths() || !pi.getActiveTools().includes(PATH_TOOL)) return sandbox;
+      return `${sandbox} The host may apply persistence exclusions only within that workspace after a successfully confirmed task. Register required intermediate files and final deliverables relative to the sandbox workspace, and list files to upload independently using ${PATH_TOOL}. Never register the Trimmer manifest or its containing directory. Confirm both lists after all artifact operations. The host must preserve user and runtime files, authorize uploads, and retain unconfirmed workspaces. Call the tool without changes to inspect the current lists.`;
+
     },
   };
 }

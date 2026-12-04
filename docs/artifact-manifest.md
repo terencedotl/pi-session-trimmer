@@ -2,34 +2,24 @@
 
 ## Path manifests (schema 2)
 
-A session workspace contains task-generated files of any type. Trimmer publishes persistence and upload **requests**, not final sandbox snapshot decisions. The host remains responsible for storage, authorization and restoration.
+Schema 2 is available only in explicit sandbox mode. Trimmer publishes persistence and upload **requests**, not final sandbox snapshot decisions. The host remains responsible for storage, authorization and restoration. Ordinary interactive sessions organize intermediate files but do not publish schema-2 path intents.
 
 ### Location and format
 
-The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. Set `workspaceBaseDir` in `session-trimmer.json` to an absolute directory for CLI/RPC use; an explicit SDK `previewBaseDir` overrides it. With `workspacePerSession: true` (default), the base contains per-session directories. With a custom `configPath` and no base override, the default is relative to that config file. The selected base contains both generated files and the schema-2 manifest, independently of Pi's conversation history or the legacy schema-1 settings. The default structure is:
+Set `sandboxMode: true` and an absolute `workspaceBaseDir` in `session-trimmer.json` (or use the SDK's explicit `previewBaseDir` and `sandboxMode`). The configured base is the entire sandbox workspace, independent of Pi's conversation history. The reserved `.trimmer/` subdirectory holds intermediate files and the manifest. The host must allocate a distinct sandbox root for each independent session or fork.
 
 ```text
-<session-id>/
-├── workspace/
-│   ├── scripts/
-│   ├── output/
-│   ├── drafts/
-│   └── previews/
-└── artifacts.json
+<workspaceBaseDir>/
+├── docs/report.md
+├── output/final.pptx
+└── .trimmer/
+    ├── scripts/
+    ├── drafts/
+    ├── previews/
+    └── artifacts.json
 ```
 
-For a host that isolates a single session in an explicitly configured absolute directory, set `workspacePerSession: false` with `workspaceBaseDir` (or pass it alongside the SDK `previewBaseDir`). The base itself becomes the workspace root:
-
-```text
-<configured-base>/
-├── scripts/
-├── output/
-├── drafts/
-├── previews/
-└── artifacts.json
-```
-
-In this mode, the host is responsible for exclusive session ownership of the directory and for preserving any host-owned metadata. Do not register the manifest itself as a deliverable or treat its absence from the path lists as permission to discard it. See [workspace configuration](usage.md#session-workspace) for precedence and upgrade behavior.
+The model selects user-facing deliverable locations within the sandbox. The manifest and its containing directory cannot be registered as artifact paths; the host must retain manifest metadata independently. See [workspace configuration](usage.md#session-workspace).
 
 Example (illustrative):
 
@@ -40,12 +30,12 @@ Example (illustrative):
   "revision": 5,
   "updatedAt": "2026-12-02T10:30:00.000Z",
   "ready": true,
-  "persistPaths": ["output/", "scripts/"],
+  "persistPaths": [".trimmer/scripts/", "output/"],
   "uploadPaths": ["output/final.pptx"]
 }
 ```
 
-All list entries are relative to the actual workspace root: the sibling `workspace/` directory in the default layout, or the configured base containing the manifest in direct mode. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload. The table below describes membership after applying the incremental `persist` and `upload` parameters.
+All list entries are relative to the configured sandbox workspace root, not the manifest directory. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload. The table below describes membership after applying the incremental `persist` and `upload` parameters.
 
 | In `persistPaths` | In `uploadPaths` | Persistence request | Upload request | Example |
 | --- | --- | --- | --- | --- |
@@ -60,35 +50,33 @@ The host's required files, user-retention requirements, other sessions, unconfir
 
 ### Native model tool
 
-Path management is enabled by default with `artifactPaths: true` and remains independent of `enabled`. The model receives the actual workspace path and can use the standard shell, write and read tools. It can call `trimmer_update_artifact_paths` with incremental changes:
+Path management is enabled in sandbox mode with `artifactPaths: true` (default) and remains independent of `enabled`. The model receives the actual workspace path and can use the standard shell, write and read tools. It can call `trimmer_update_artifact_paths` with incremental changes:
 
 ```json
 {
-  "persist": {"add": ["scripts/", "output/"], "remove": ["drafts/"]},
+  "persist": {"add": [".trimmer/scripts/", "output/"], "remove": [".trimmer/drafts/"]},
   "upload": {"add": ["output/final.pptx"]},
   "confirm": true
 }
 ```
 
-Omitted changes leave a list unchanged; calling without changes returns the current editable lists. Confirm after all relevant file operations. A later tool call or failed tool result invalidates confirmation; abnormal settlement, branch navigation, initialization and new tasks publish non-ready snapshots. Paths are stored in append-only custom session entries; the active branch's lists are restored on resume, while paths requested by inactive branches are conservatively retained (including their upload-only files). In the default layout, forks receive a distinct workspace. Direct mode requires a distinct host-provided base for each independent session or fork; a manifest with a different session ID is preserved and path management is unavailable for the new session. Files outside the explicitly managed workspace retain the host's ordinary policy.
+Omitted changes leave a list unchanged; calling without changes returns the current editable lists. Confirm after all relevant file operations. A later tool call or failed tool result invalidates confirmation; abnormal settlement, branch navigation, initialization and new tasks publish non-ready snapshots. Paths are stored in append-only custom session entries; the active branch's lists are restored on resume, while paths requested by inactive branches are conservatively retained (including their upload-only files). The host must supply a distinct base for each independent session or fork; a manifest with a different session ID is preserved and path management is unavailable for the new session. Files outside the explicitly managed workspace retain the host's ordinary policy.
 
 ### Consumer responsibilities
 
 The consumer must explicitly opt into the path-exclusion policy for this workspace only, and must:
 
-- Verify schema, session ID, current configuration, expected scope, readiness, a fresh revision and absence of a writer lock. Do not use a previous ready snapshot after a new run, a failed write or a disabled extension. Coordinate a quiescent snapshot with the host; a ready flag is not proof of exclusivity or semantic completeness.
+- Verify sandbox mode, schema, session ID, current configuration, expected scope, readiness, a fresh revision and absence of a writer lock. Do not use a previous ready snapshot after a new run, a failed write or a disabled extension. Coordinate a quiescent snapshot with the host; a ready flag is not proof of exclusivity or semantic completeness.
 - Expand directory paths at snapshot time within the verified workspace. Validate normalized paths, file types, current file identities and contents, and reject symlink traversal or scope escape, including links nested within directories. Treat this model-authored manifest as untrusted input; keep host-owned metadata and retention rules independent.
-- Combine the persistence list with host-required files, inputs explicitly retained by the user, other session requirements and outstanding upload needs. Outside the authorized workspace, preserve the host's normal policy.
+- Combine the persistence list with host-required files (including .trimmer/artifacts.json), inputs explicitly retained by the user, other session requirements and outstanding upload needs. Outside the authorized workspace, preserve the host's normal policy.
 - Authorize uploads separately, validate uploaded contents, and retain upload-only files until transfer and integrity checks succeed. Record completed transfers by file identity so repeated intent does not cause duplicate uploads. The manifest never specifies destinations or grants upload permission.
 - On unknown, incomplete, incompatible or unavailable data, preserve the workspace. Do not physically delete files because they are absent from an unconfirmed list. Trimmer itself never deletes, moves, uploads or packages files.
 
 A consumer may use the valid persistence list to build a selective snapshot without deleting the original workspace. The plugin does not implement a sandbox or guarantee that the requested list captures all restoration dependencies.
 
-### Legacy compatibility
+### Independent schema-1 interface
 
-With the default layout, existing installations keep the legacy `image-context-trimmer/sessions/` root when present unless a base is explicitly configured; the plugin falls back to `image-context-trimmer.json` if the new `session-trimmer.json` does not exist. Legacy session entry identifiers and SDK event names are retained so existing consumers and sessions continue to work.
-
-The schema-1 interface below remains opt-in via `artifactManifest`, with its original configured root, directory, explicit file identities, registration mechanism and status semantics. It is separate from the session path manifest. Consumers must choose an appropriate policy and never reinterpret schema 1 as an empty schema-2 list. Do not apply conflicting policies to overlapping paths.
+The schema-1 interface below remains opt-in via `artifactManifest`, with its configured root, directory, explicit file identities, registration mechanism and status semantics. It is separate from the sandbox path manifest. Never reinterpret schema 1 as an empty schema-2 list or apply conflicting policies to overlapping paths.
 
 ## Legacy file manifests (schema 1)
 

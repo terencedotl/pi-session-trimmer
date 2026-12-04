@@ -19,13 +19,13 @@ export async function previewFixtures(): Promise<ImageContent[]> {
   })));
 }
 
-export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false, nativeOnly = false, expectWorkspace = strict, forcePrompt = false, overrideRoot = false, layout: "current" | "legacy" = "current") {
+export async function runPreviewWorkflow(extension: Extension | undefined, config: object, images: readonly ImageContent[], cacheMode: "cold" | "warm" = "cold", strict = false, nativeOnly = false, expectWorkspace = strict, forcePrompt = false, overrideRoot = false, layout: "current" | "previous" | "legacy" = "current") {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "pi-preview-groups-")));
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
   const previewBaseDir = overrideRoot ? join(cwd, "workspace") : join(agentDir, layout === "legacy" ? "image-context-trimmer" : "session-trimmer", "sessions");
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
-  const root = join(previewBaseDir, manager.getSessionId(), ...(layout === "legacy" ? ["previews"] : ["workspace", "previews"]));
+  const root = join(previewBaseDir, manager.getSessionId(), ...(layout === "previous" ? ["workspace", "previews"] : ["previews"]));
   const configPath = join(agentDir, layout === "legacy" ? "image-context-trimmer.json" : "session-trimmer.json");
   await writeFile(configPath, JSON.stringify({ display: "off", ...config }));
   for (const [n, image] of images.entries()) await writeFile(join(cwd, input(n)), Buffer.from(image.data, "base64"));

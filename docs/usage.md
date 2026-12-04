@@ -31,7 +31,7 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
   "maxCumulativeDeferredBase64Bytes": 4194304,
   "compactionGuard": false,
   "artifactPaths": true,
-  "workspacePerSession": true,
+  "sandboxMode": false,
   "trimTextResults": false,
   "maxRequestImages": 0,
   "maxRequestImageBytes": 0,
@@ -45,45 +45,68 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
 
 ## Session workspace
 
-To set an independent workspace location, add the optional absolute path `workspaceBaseDir` to `session-trimmer.json`:
+### Ordinary mode (default)
+
+Trimmer guides the model to place temporary drafts, build scripts and replaceable previews in `~/.pi/agent/session-trimmer/sessions/<session-id>/`. The model chooses the final output location according to the user's request and project conventions, falling back to Pi's current working directory. Existing project files and inputs remain in place. No schema-2 path tool or manifest is enabled in ordinary mode.
+
+```text
+project/
+└── docs/report.md                 # user-facing deliverable
+
+~/.pi/agent/session-trimmer/sessions/<session-id>/
+├── previews/
+├── drafts/
+└── scripts/
+```
+
+To relocate intermediate files, set an absolute `workspaceBaseDir` (for example `"/tmp/session-trimmer"`). The session ID is appended directly to this base. With a custom SDK `configPath`, the default base is relative to the configuration directory.
+
+### Sandbox mode (opt-in)
+
+For a host that allocates an independent filesystem directory for one session, configure:
 
 ```json
 {
-  "workspaceBaseDir": "/sandbox/artifacts/sessions"
+  "sandboxMode": true,
+  "workspaceBaseDir": "/workspace"
 }
 ```
 
-With `workspacePerSession: true` (the default), the configured directory contains `<session-id>/workspace/` and `<session-id>/artifacts.json`, keeping sessions and forks separate.
+The specified absolute base is the sandbox workspace itself. No session ID or extra workspace directory is appended. Trimmer places intermediate files and its manifest under the reserved `.trimmer/` directory. Final deliverables remain in the sandbox at the model's chosen user or project location. All schema-2 persistence and upload paths are relative to the sandbox root.
 
-For a sandbox or host that already provides an independent directory for one session, disable Trimmer's per-session directory layout explicitly:
-
-```json
-{
-  "workspaceBaseDir": "/workspace",
-  "workspacePerSession": false
-}
+```text
+/workspace/
+├── docs/report.md
+├── presentation.pptx
+└── .trimmer/
+    ├── artifacts.json
+    ├── previews/
+    ├── drafts/
+    └── scripts/
 ```
 
-The configured base then becomes the workspace root itself, with `/workspace/previews/` and `/workspace/artifacts.json` when path management is enabled. No session ID or additional `workspace/` directory is appended. Direct mode requires an explicit absolute base, never defaults to the project's working directory, and is intended for one session per directory. The host must allocate distinct bases for other independent sessions or forks. With path management enabled, an existing manifest belonging to a different session prevents that directory from being used by the new session; the existing manifest is not overwritten.
+The host must allocate a distinct root for every independent session or fork. When path management is enabled, an existing manifest owned by another session prevents Trimmer from using that workspace; the manifest is not overwritten. Sandbox mode does not implement operating-system isolation or change Pi's working directory. The host must enforce its filesystem and upload permissions independently.
 
-These settings work with the Pi CLI and RPC mode without changing `PI_CODING_AGENT_DIR` or Pi's session history directory. An SDK host can select its own layout with `pi => imageContext(pi, { previewBaseDir: "/workspace", workspacePerSession: false })`. When a host supplies `previewBaseDir`, it overrides the JSON base and uses per-session nesting unless the SDK option is explicitly false. SDK direct mode also requires an absolute base. Otherwise Trimmer uses the JSON settings, then the legacy/default location. Use a writable directory visible inside the agent's filesystem; restart or reload the extension after changing it. Existing base directory aliases are resolved to their canonical location. Changing layout or location does not migrate files; use the same base and layout to resume a session.
+### Configuration and preview grouping
 
-Without a base override, Trimmer creates `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` (or uses the retained legacy base) when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. Configure screenshot and render outputs to use that group; if a tool fixes its output path, the agent can copy the disposable preview into the group before reading it. Use a different stable group for another iterative view. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer semantic relationships between unrelated paths. Although `dashboard-v1/` and `dashboard-v2/` are both recognized groups, their images cannot replace each other through this mechanism. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may override the configured base with `previewBaseDir` when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
+CLI and RPC use `session-trimmer.json`, independently of Pi's settings, agent directory and session history location. SDK hosts may pass `pi => imageContext(pi, { previewBaseDir: "/workspace", sandboxMode: true })`. Explicit SDK `previewBaseDir` and `sandboxMode` override their JSON counterparts; SDK opt-in requires an explicit absolute base. Configured bases are canonicalized, while managed descendants may not be symlink aliases. Reload or restart after changing configuration.
+
+When image trimming is eligible and `read` is enabled, the system prompt supplies the actual intermediate `previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. If a tool fixes its output path, copy only disposable previews into their group before reading them. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer relationships between unrelated paths. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. Files are never moved, overwritten, or deleted.
 
 ## Custom preview tools
 
 Direct-image tools can explicitly opt into disposable preview grouping by including `details: { imageContextTrimmerReplaceablePreviewGroup: "desktop" }` with the returned image. Only use this field when a subsequent iteration can replace the earlier image; choose a stable nonempty group identifier. Groups are isolated per tool, independently of native read groups. Without the declaration, an image retains its ordinary lifecycle. Pending, failed, and parallel batches remain protected, and cache and bandwidth policies still apply.
 
-## Upgrading from pi-image-context-trimmer
+## Upgrading
 
-The npm name is now `pi-session-trimmer`. Remove the former extension before installing the new package to avoid duplicate context handlers and tool names:
+Version 1.1.0 uses `sandboxMode` instead of `workspacePerSession`. For sandbox integration, set it explicitly with the absolute sandbox root, and read `.trimmer/artifacts.json`. Ordinary sessions use the simplified intermediate directory and no schema-2 manifest. Existing files and manifests are not migrated or imported into the new layout; preserve any files you need before switching. Only `session-trimmer.json` is discovered automatically.
+
+If you still have the former npm package installed, remove it before installing this package to avoid duplicate context handlers and tool names:
 
 ```sh
 pi remove npm:pi-image-context-trimmer
 pi install npm:pi-session-trimmer
 ```
-
-The new default config file is `session-trimmer.json`. The former `image-context-trimmer.json` is loaded when the new one is absent. When no base is explicitly configured, an existing `image-context-trimmer/sessions/` root is retained; Trimmer does not migrate, move, or delete the saved session files. The `configPath` and `previewBaseDir` SDK overrides still take precedence. Legacy event names, recorded entry identifiers, tool group metadata and `/trimmer` remain compatible.
 
 ### Earlier upgrades to 0.7.0
 
@@ -97,7 +120,7 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 
 ## Artifact paths
 
-`artifactPaths: true` (default) enables the model's `trimmer_update_artifact_paths` tool and the schema-2 path manifest. It is independent of context trimming and requires no external program. An integrating host can use confirmed path lists to select persistence and upload targets. See [artifact integration](artifact-manifest.md#path-manifests-schema-2). Set `artifactPaths: false` to disable the new path interface. Reload the extension after changing settings that determine model tool availability. The legacy opt-in `artifactManifest` schema-1 contract remains available for explicitly registered files outside the new workspace; it is never converted into a schema-2 whitelist.
+`sandboxMode: true` with `artifactPaths: true` (the default within sandbox mode) enables the model's `trimmer_update_artifact_paths` tool and the schema-2 manifest. This capability is independent of context trimming. Set `artifactPaths: false` to disable it in sandbox mode; ordinary mode never activates it. An integrating host can consume confirmed path lists to select persistence and upload targets. See [artifact integration](artifact-manifest.md#path-manifests-schema-2). Reload after changing settings that determine tool availability. The separate opt-in `artifactManifest` schema-1 contract remains available for explicitly registered files; it is never converted into a schema-2 whitelist.
 
 ## Optional text-result trimming
 
@@ -112,8 +135,9 @@ Use **artifact-only mode** alongside a plugin that manages the whole context:
 ```json
 {
   "enabled": false,
+  "sandboxMode": true,
+  "workspaceBaseDir": "/workspace",
   "artifactPaths": true,
-  "workspacePerSession": true,
   "trimTextResults": false,
   "compactionGuard": false
 }
