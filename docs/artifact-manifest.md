@@ -6,7 +6,7 @@ A session workspace contains task-generated files of any type. Trimmer publishes
 
 ### Location and format
 
-The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. Set `workspaceBaseDir` in `session-trimmer.json` to an absolute directory for CLI/RPC use; an explicit SDK `previewBaseDir` overrides it. Both designate the parent of the session-ID directories. With a custom `configPath` and no base override, the default is relative to that config file. The selected base contains both generated files and the schema-2 manifest, independently of Pi's conversation history or the legacy schema-1 manifest settings. The session-specific structure is:
+The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. Set `workspaceBaseDir` in `session-trimmer.json` to an absolute directory for CLI/RPC use; an explicit SDK `previewBaseDir` overrides it. With `workspacePerSession: true` (default), the base contains per-session directories. With a custom `configPath` and no base override, the default is relative to that config file. The selected base contains both generated files and the schema-2 manifest, independently of Pi's conversation history or the legacy schema-1 settings. The default structure is:
 
 ```text
 <session-id>/
@@ -17,6 +17,19 @@ The default location is `~/.pi/agent/session-trimmer/sessions/<session-id>/`. Se
 │   └── previews/
 └── artifacts.json
 ```
+
+For a host that isolates a single session in an explicitly configured absolute directory, set `workspacePerSession: false` with `workspaceBaseDir` (or pass it alongside the SDK `previewBaseDir`). The base itself becomes the workspace root:
+
+```text
+<configured-base>/
+├── scripts/
+├── output/
+├── drafts/
+├── previews/
+└── artifacts.json
+```
+
+In this mode, the host is responsible for exclusive session ownership of the directory and for preserving any host-owned metadata. Do not register the manifest itself as a deliverable or treat its absence from the path lists as permission to discard it. See [workspace configuration](usage.md#session-workspace) for precedence and upgrade behavior.
 
 Example (illustrative):
 
@@ -32,7 +45,7 @@ Example (illustrative):
 }
 ```
 
-All list entries are relative to the sibling `workspace/` directory, not the manifest file or the project's working directory. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload. The table below describes membership after applying the incremental `persist` and `upload` parameters.
+All list entries are relative to the actual workspace root: the sibling `workspace/` directory in the default layout, or the configured base containing the manifest in direct mode. A trailing slash identifies a directory and includes its descendants; other paths designate individual regular files. No glob or exclusion rules are supported. A directory selection includes all descendants, so place disposable files outside retained directories. Lists are independent: an upload-only artifact need not be in the resumed workspace after verified upload. The table below describes membership after applying the incremental `persist` and `upload` parameters.
 
 | In `persistPaths` | In `uploadPaths` | Persistence request | Upload request | Example |
 | --- | --- | --- | --- | --- |
@@ -57,7 +70,7 @@ Path management is enabled by default with `artifactPaths: true` and remains ind
 }
 ```
 
-Omitted changes leave a list unchanged; calling without changes returns the current editable lists. Confirm after all relevant file operations. A later tool call or failed tool result invalidates confirmation; abnormal settlement, branch navigation, initialization and new tasks publish non-ready snapshots. Paths are stored in append-only custom session entries; the active branch's lists are restored on resume, while paths requested by inactive branches are conservatively retained (including their upload-only files). Forks receive a distinct workspace. Older sessions and externally located project files remain outside the new workspace scope.
+Omitted changes leave a list unchanged; calling without changes returns the current editable lists. Confirm after all relevant file operations. A later tool call or failed tool result invalidates confirmation; abnormal settlement, branch navigation, initialization and new tasks publish non-ready snapshots. Paths are stored in append-only custom session entries; the active branch's lists are restored on resume, while paths requested by inactive branches are conservatively retained (including their upload-only files). In the default layout, forks receive a distinct workspace. Direct mode requires a distinct host-provided base for each independent session or fork; a manifest with a different session ID is preserved and path management is unavailable for the new session. Files outside the explicitly managed workspace retain the host's ordinary policy.
 
 ### Consumer responsibilities
 
@@ -73,7 +86,7 @@ A consumer may use the valid persistence list to build a selective snapshot with
 
 ### Legacy compatibility
 
-Existing installations keep the legacy `image-context-trimmer/sessions/` root when present unless a base is explicitly configured; the plugin falls back to `image-context-trimmer.json` if the new `session-trimmer.json` does not exist. Legacy session entry identifiers and SDK event names are retained so existing consumers and sessions continue to work.
+With the default layout, existing installations keep the legacy `image-context-trimmer/sessions/` root when present unless a base is explicitly configured; the plugin falls back to `image-context-trimmer.json` if the new `session-trimmer.json` does not exist. Legacy session entry identifiers and SDK event names are retained so existing consumers and sessions continue to work.
 
 The schema-1 interface below remains opt-in via `artifactManifest`, with its original configured root, directory, explicit file identities, registration mechanism and status semantics. It is separate from the session path manifest. Consumers must choose an appropriate policy and never reinterpret schema 1 as an empty schema-2 list. Do not apply conflicting policies to overlapping paths.
 

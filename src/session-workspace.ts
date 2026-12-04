@@ -28,6 +28,14 @@ export interface SessionWorkspace {
   previews: string;
 }
 
+/**
+ * How a base becomes a workspace. `root` uses the base directory itself: artifacts.json and previews/ sit
+ * beside the files written there, which is what a project directory or a mounted sandbox workspace wants.
+ * `sessions` nests `<session-id>/workspace` below the base and is kept for SDK hosts that already place the
+ * base that way.
+ */
+export type WorkspaceLayout = "sessions" | "root";
+
 const emptyPaths = (): ArtifactPaths => ({ persistPaths: [], uploadPaths: [] });
 const unique = (paths: string[]) => [...new Set(paths)].sort();
 
@@ -38,10 +46,16 @@ function directory(parent: string, name: string): string {
   return path;
 }
 
-export function createWorkspace(base: string, sessionId: string): SessionWorkspace {
+export function createWorkspace(base: string, sessionId: string, layout: WorkspaceLayout = "sessions"): SessionWorkspace {
   if (!SESSION_ID.test(sessionId)) throw new Error("Invalid session ID.");
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  const session = directory(realpathSync(base), sessionId);
+  // Resolve the configured base once; all managed paths use its canonical location.
+  const canonicalBase = realpathSync(base);
+  if (!lstatSync(canonicalBase).isDirectory()) throw new Error("Workspace path is not a directory.");
+  if (layout === "root") {
+    return { sessionId, directory: canonicalBase, root: canonicalBase, previews: directory(canonicalBase, "previews") };
+  }
+  const session = directory(canonicalBase, sessionId);
   const root = directory(session, "workspace");
   return { sessionId, directory: session, root, previews: directory(root, "previews") };
 }
@@ -100,7 +114,7 @@ function recordedPaths(ctx: ExtensionContext, workspace: SessionWorkspace) {
   return { current, protectedPaths };
 }
 
-export function trackWorkspace(pi: ExtensionAPI, getBase: () => string, useWorkspace: () => boolean, usePaths: () => boolean) {
+export function trackWorkspace(pi: ExtensionAPI, getBase: () => { base: string; layout: WorkspaceLayout }, useWorkspace: () => boolean, usePaths: () => boolean) {
   let active: { ctx: ExtensionContext; workspace: SessionWorkspace; revision?: number; ready: boolean; usable: boolean } | undefined;
   let paths = emptyPaths();
   let protectedPaths: string[] = [];
@@ -137,11 +151,14 @@ export function trackWorkspace(pi: ExtensionAPI, getBase: () => string, useWorks
     paths = emptyPaths(); protectedPaths = []; reset();
     if (!useWorkspace()) return;
     try {
-      const workspace = createWorkspace(getBase(), ctx.sessionManager.getSessionId());
+      const { base, layout } = getBase();
+      const workspace = createWorkspace(base, ctx.sessionManager.getSessionId(), layout);
       active = { ctx, workspace, ready: false, usable: true };
       // Invalidate an existing ready snapshot even if restoring the session records fails.
       publish(false);
       load();
+      // A directly managed directory belongs to one session; do not group its previews after a failed claim.
+      if (layout === "root" && !active.usable) active = undefined;
     } catch (error) { warn(ctx, error); }
   });
   pi.on("agent_start", () => { reset(); publish(false); });
