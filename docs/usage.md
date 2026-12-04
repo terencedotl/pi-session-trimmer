@@ -31,6 +31,7 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
   "maxCumulativeDeferredBase64Bytes": 4194304,
   "compactionGuard": false,
   "artifactPaths": true,
+  "workspacePerSession": true,
   "trimTextResults": false,
   "maxRequestImages": 0,
   "maxRequestImageBytes": 0,
@@ -44,32 +45,30 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
 
 ## Session workspace
 
-The workspace defaults to the session's working directory, so generated artifacts and disposable previews sit beside the project files instead of a hidden agent-state directory. `previews/` and `artifacts.json` are created there when context trimming or path management is enabled, alongside whatever subdirectories the model creates for inputs, sources, outputs and drafts:
-
-```
-<session working directory>/
-  previews/<group>/v1.png   disposable, replaceable previews
-  artifacts.json            the session's path intents
-  output/ scripts/ ...      generated artifacts, laid out by the model
-```
-
-No per-session nesting is added in this mode: one directory is one workspace, which suits a sandbox that mounts a single directory and runs one session in it. Files are never moved or deleted.
-
-To point the workspace elsewhere, add the optional absolute path `workspaceBaseDir` to `session-trimmer.json`:
+To set an independent workspace location, add the optional absolute path `workspaceBaseDir` to `session-trimmer.json`:
 
 ```json
 {
-  "workspaceBaseDir": "/sandbox/artifacts"
+  "workspaceBaseDir": "/sandbox/artifacts/sessions"
 }
 ```
 
-The configured directory is the workspace root itself; `previews/` and `artifacts.json` are created directly inside it, exactly as in the default mode. Use an absolute, writable directory visible inside the agent's filesystem, and restart or reload the extension after changing it. Changing the location does not migrate existing files, so use the same base when resuming a session.
+With `workspacePerSession: true` (the default), the configured directory contains `<session-id>/workspace/` and `<session-id>/artifacts.json`, keeping sessions and forks separate.
 
-An SDK `previewBaseDir` keeps the older layout: it is the parent of the per-session directories and produces `<base>/<session-id>/workspace/` with a sibling `<session-id>/artifacts.json`. Precedence is SDK `previewBaseDir`, then `workspaceBaseDir`, then the session working directory.
+For a sandbox or host that already provides an independent directory for one session, disable Trimmer's per-session directory layout explicitly:
 
-When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. Configure screenshot and render outputs to use that group; if a tool fixes its output path, the agent can copy the disposable preview into the group before reading it. Use a different stable group for another iterative view. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer semantic relationships between unrelated paths. Although `dashboard-v1/` and `dashboard-v2/` are both recognized groups, their images cannot replace each other through this mechanism. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. The workspace root may itself be a symlink, a mount point or a Windows short name; each artifact path must still resolve without aliasing and stay inside the root.
+```json
+{
+  "workspaceBaseDir": "/workspace",
+  "workspacePerSession": false
+}
+```
 
-Upgrading keeps earlier sessions working only where their paths still resolve: a workspace created by an older release under `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` (or the older `image-context-trimmer/sessions/` root) is not migrated, moved, or deleted. Resuming such a session now uses the working directory, so its recorded artifact paths no longer apply; set `workspaceBaseDir` to the previous base and re-open the session there to keep using the old layout. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location remain subject to the host's ordinary retention policy.
+The configured base then becomes the workspace root itself, with `/workspace/previews/` and `/workspace/artifacts.json` when path management is enabled. No session ID or additional `workspace/` directory is appended. Direct mode requires an explicit absolute base, never defaults to the project's working directory, and is intended for one session per directory. The host must allocate distinct bases for other independent sessions or forks. With path management enabled, an existing manifest belonging to a different session prevents that directory from being used by the new session; the existing manifest is not overwritten.
+
+These settings work with the Pi CLI and RPC mode without changing `PI_CODING_AGENT_DIR` or Pi's session history directory. An SDK host can select its own layout with `pi => imageContext(pi, { previewBaseDir: "/workspace", workspacePerSession: false })`. When a host supplies `previewBaseDir`, it overrides the JSON base and uses per-session nesting unless the SDK option is explicitly false. SDK direct mode also requires an absolute base. Otherwise Trimmer uses the JSON settings, then the legacy/default location. Use a writable directory visible inside the agent's filesystem; restart or reload the extension after changing it. Existing base directory aliases are resolved to their canonical location. Changing layout or location does not migrate files; use the same base and layout to resume a session.
+
+Without a base override, Trimmer creates `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` (or uses the retained legacy base) when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. Configure screenshot and render outputs to use that group; if a tool fixes its output path, the agent can copy the disposable preview into the group before reading it. Use a different stable group for another iterative view. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer semantic relationships between unrelated paths. Although `dashboard-v1/` and `dashboard-v2/` are both recognized groups, their images cannot replace each other through this mechanism. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may override the configured base with `previewBaseDir` when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
 
 ## Custom preview tools
 
@@ -102,7 +101,7 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 
 ## Optional text-result trimming
 
-Set `trimTextResults: true` to replace explicitly replaceable historical **text-only** results with references. Native full reads from the same first-level group under `workspace/previews/` may replace older processed batches; partial/truncated reads, failures, unrelated groups, mixed image/text results and the newest parallel batch remain intact. Custom tools may declare `details: { imageContextTrimmerReplaceableTextGroup: "document" }` when successive results truly replace each other.
+Set `trimTextResults: true` to replace explicitly replaceable historical **text-only** results with references. Native full reads from the same first-level group under the workspace's `previews/` directory may replace older processed batches; partial/truncated reads, failures, unrelated groups, mixed image/text results and the newest parallel batch remain intact. Custom tools may declare `details: { imageContextTrimmerReplaceableTextGroup: "document" }` when successive results truly replace each other.
 
 `trimmer_recall_context_result` recalls the exact stored historical text rather than reading the current file path. No original session messages are rewritten. Text trimming works with supported stateless APIs even on text-only models. With cache awareness enabled, observed cache reads or writes defer new text replacements; already-issued eligible references remain stable. This conservative policy is not a cost estimator. Statistics report the net UTF-8 text bytes omitted, not tokens or actual billing.
 
@@ -114,6 +113,7 @@ Use **artifact-only mode** alongside a plugin that manages the whole context:
 {
   "enabled": false,
   "artifactPaths": true,
+  "workspacePerSession": true,
   "trimTextResults": false,
   "compactionGuard": false
 }

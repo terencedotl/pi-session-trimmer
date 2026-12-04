@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -22,9 +22,8 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
   await mkdir(agentDir);
   await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...config }));
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
-  // The default workspace is the session's working directory: previews/ and artifacts.json sit beside it.
-  const workspace = cwd;
-  const manifestPath = join(workspace, "artifacts.json");
+  const workspace = join(agentDir, "session-trimmer", "sessions", manager.getSessionId(), "workspace");
+  const manifestPath = join(workspace, "..", "artifacts.json");
   const bodies: string[] = [];
   const queue: Step[] = [];
   let serverError: unknown;
@@ -211,24 +210,27 @@ test("text generations: parallel batches, errors, mixed groups and warm deferral
   assert.equal(projectTextResults([step, first, parallel], raw, {allowNew: true}).omittedResults, 0);
 });
 
-test("path state survives session restart, protects inactive branches and isolates forks", async t => {
+for (const layout of ["sessions", "root"] as const) test(`path state survives restart and protects branches in ${layout} layout`, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-path-state-")));
   t.after(() => rm(root, {recursive: true, force: true}));
+  const baseDir = join(root, "managed");
   const make = (manager: SessionManager) => {
+    const warnings: string[] = [];
     const hooks = new Map<string, Function[]>();
     let tool: any;
     const pi = {on: (name: string, fn: Function) => hooks.set(name, [...hooks.get(name) ?? [], fn]), registerTool: (value: any) => { tool = value; }, appendEntry: (type: string, data: unknown) => manager.appendCustomEntry(type, data), getActiveTools: () => [PATH_TOOL]} as unknown as ExtensionAPI;
-    const ctx = {sessionManager: manager, ui: {notify: (message: string) => assert.fail(message)}} as unknown as ExtensionContext;
-    const tracker = trackWorkspace(pi, () => ({base: root, layout: "sessions" as const}), () => true, () => true);
+    const ctx = {sessionManager: manager, ui: {notify: (message: string) => warnings.push(message)}} as unknown as ExtensionContext;
+    const tracker = trackWorkspace(pi, () => ({base: baseDir, layout}), () => true, () => true);
     const fire = (name: string, event: object = {}) => { for (const fn of hooks.get(name) ?? []) fn(event, ctx); };
     fire("session_start");
-    const workspace = tracker.workspace!;
+    const workspace = tracker.workspace;
     const settle = () => { fire("turn_end", {message: {role: "assistant", stopReason: "stop"}}); fire("agent_before_settle", {outcome: "completed"}); fire("agent_settled", {aborted: false}); };
-    return {workspace, settle, fire, update: (args: object) => tool.execute("test", args, undefined, undefined, ctx), manifest: async (): Promise<PathManifest> => JSON.parse(await readFile(join(workspace.directory, "artifacts.json"), "utf8"))};
+    return {workspace, warnings, settle, fire, update: (args: object) => tool.execute("test", args, undefined, undefined, ctx), manifest: async (): Promise<PathManifest> => JSON.parse(await readFile(join(workspace!.directory, "artifacts.json"), "utf8"))};
   };
   const manager = SessionManager.create(root, join(root, "pi-sessions"));
   const base = manager.appendMessage({role: "user", content: "Task", timestamp: 1});
   const a = make(manager);
+  assert(a.workspace);
   await writeFile(join(a.workspace.root, "keep.txt"), "keep");
   a.fire("agent_start");
   await a.update({persist: {add: ["keep.txt"]}, confirm: true}); a.settle();
@@ -242,11 +244,21 @@ test("path state survives session restart, protects inactive branches and isolat
   const branch = make(manager);
   branch.fire("agent_start"); await branch.update({confirm: true}); branch.settle();
   assert.deepEqual((await branch.manifest()).persistPaths, ["keep.txt"]);
+  for (const writer of [a, resumed, branch]) assert.deepEqual(writer.warnings, []);
+  const priorManifest = await branch.manifest();
   manager.createBranchedSession(manager.getLeafId()!);
   const b = make(manager);
-  b.fire("agent_start"); await b.update({confirm: true}); b.settle();
-  assert.deepEqual((await b.manifest()).persistPaths, []);
-  assert.notEqual(a.workspace.root, b.workspace.root);
+  if (layout === "sessions") {
+    b.fire("agent_start"); await b.update({confirm: true}); b.settle();
+    assert.deepEqual((await b.manifest()).persistPaths, []);
+    assert.notEqual(a.workspace.root, b.workspace!.root);
+    assert.deepEqual(b.warnings, []);
+  } else {
+    assert.equal(b.workspace, undefined);
+    assert.equal(b.warnings.length, 1);
+    await assert.rejects(b.update({confirm: true}), /unavailable/);
+    assert.deepEqual(await branch.manifest(), priorManifest);
+  }
 });
 
 // An explicit local, pinned package path lets maintainers repeat the co-loading check without adding a runtime dependency.
@@ -328,40 +340,66 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
   if (process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT) await writeFile(process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT, JSON.stringify(results, null, 2) + "\n");
 });
 
-for (const sdkOverride of [false, true]) test(`custom workspace root: ${sdkOverride ? "SDK previewBaseDir stays the parent of per-session directories" : "configured workspaceBaseDir is the workspace root itself"}`, async t => {
+for (const mode of [
+  {name: "configured default", configured: true, sdk: false, perSession: true},
+  {name: "configured single-session sandbox", configured: false, sdk: false, perSession: false},
+  {name: "SDK override keeps its default nesting", configured: false, sdk: true, perSession: true},
+  {name: "SDK single-session sandbox", configured: true, sdk: true, perSession: false},
+]) test(`custom workspace: ${mode.name}`, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-custom-base-")));
   t.after(() => rm(root, {recursive: true, force: true}));
   const configuredBase = join(root, "configured"), sdkBase = join(root, "sdk");
-  const factory: typeof imageContext = sdkOverride ? (pi, options) => imageContext(pi, {...options, previewBaseDir: sdkBase}) : imageContext;
-  const f = await fixture(t, {enabled: false, workspaceBaseDir: configuredBase}, undefined, undefined, undefined, false, factory);
-  // A configured base is used as-is; an SDK previewBaseDir keeps nesting <session-id>/workspace below it.
-  const sessionDir = sdkOverride ? join(sdkBase, f.manager.getSessionId()) : configuredBase;
-  const workspace = sdkOverride ? join(sessionDir, "workspace") : configuredBase;
+  const factory: typeof imageContext = mode.sdk ? (pi, options) => imageContext(pi, {...options, previewBaseDir: sdkBase, ...(!mode.perSession ? {workspacePerSession: false} : {})}) : imageContext;
+  const config = {enabled: !mode.perSession, workspaceBaseDir: configuredBase, ...(mode.configured ? {} : {workspacePerSession: false})};
+  const f = await fixture(t, config, undefined, undefined, undefined, !mode.perSession, factory);
+  const base = mode.sdk ? sdkBase : configuredBase;
+  const sessionDir = mode.perSession ? join(base, f.manager.getSessionId()) : base;
+  const workspace = mode.perSession ? join(sessionDir, "workspace") : base;
   await writeFile(join(workspace, "deliverable.txt"), "deliverable");
+  if (!mode.perSession) {
+    assert.equal((await lstat(join(workspace, "previews"))).isDirectory(), true);
+    await assert.rejects(lstat(join(base, f.manager.getSessionId())));
+    const images = (await previewFixtures()).slice(0, 2);
+    const group = join(workspace, "previews", "slide");
+    await mkdir(group);
+    for (const [i, image] of images.entries()) await writeFile(join(group, `${i}.png`), Buffer.from(image.data, "base64"));
+    const final = await f.run({name: "read", args: {path: join(group, "0.png")}}, {name: "read", args: {path: join(group, "1.png")}});
+    assert(final.includes(images[1].data));
+    assert(!final.includes(images[0].data));
+  }
   const request = await f.run(paths({persist: {add: ["deliverable.txt"]}, upload: {add: ["deliverable.txt"]}, confirm: true}));
   assert(request.includes(workspace));
   const manifest: PathManifest = JSON.parse(await readFile(join(sessionDir, "artifacts.json"), "utf8"));
   assert.equal(manifest.ready, true);
+  assert.equal(manifest.sessionId, f.manager.getSessionId());
   assert.deepEqual(manifest.persistPaths, ["deliverable.txt"]);
   assert.deepEqual(manifest.uploadPaths, ["deliverable.txt"]);
   await assert.rejects(f.manifest());
-  if (sdkOverride) await assert.rejects(readFile(join(configuredBase, "artifacts.json")));
+  if (mode.sdk) await assert.rejects(lstat(configuredBase));
 });
 
-test("configured workspace base is not nested under a session id", async t => {
+test("configured base supports both layouts and resolves an existing directory alias", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-flat-base-")));
   t.after(() => rm(root, {recursive: true, force: true}));
   const configuredBase = join(root, "workspace");
-  // A configured base is the workspace root itself; the default is the session working directory.
-  const configured = createWorkspace(configuredBase, "session-a", "root");
+  await mkdir(configuredBase);
+  const alias = join(root, "alias");
+  await symlink(configuredBase, alias, process.platform === "win32" ? "junction" : "dir");
+  const configured = createWorkspace(alias, "session-a", "root");
   assert.equal(configured.root, configuredBase);
   assert.equal(configured.directory, configuredBase);
   assert.equal(configured.previews, join(configuredBase, "previews"));
-  assert.equal(configured.root.includes("session-a"), false);
-  assert.equal((await lstat(join(configuredBase, "previews"))).isDirectory(), true);
-  // The retained SDK layout still nests a session directory below its base.
-  const nested = createWorkspace(configuredBase, "session-b", "sessions");
+  assert.equal((await lstat(configured.previews)).isDirectory(), true);
+  await writeFile(join(configured.root, "result.txt"), "result");
+  assert.equal(inspectPath(configured.root, "result.txt"), "result.txt");
+  const nested = createWorkspace(alias, "session-b");
   assert.equal(nested.root, join(configuredBase, "session-b", "workspace"));
   assert.equal(nested.directory, join(configuredBase, "session-b"));
   assert.equal(nested.previews, join(nested.root, "previews"));
+});
+
+test("SDK direct workspace requires an explicit absolute base", () => {
+  const pi = {} as ExtensionAPI;
+  assert.throws(() => imageContext(pi, {workspacePerSession: false}), /requires previewBaseDir/);
+  assert.throws(() => imageContext(pi, {previewBaseDir: ".", workspacePerSession: false}), /requires an absolute previewBaseDir/);
 });

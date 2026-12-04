@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -22,7 +22,11 @@ export function resolveTrimmerPaths(agentDir: string, options: { configPath?: st
   return { configPath, previewBaseDir };
 }
 
-export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string } = {}): void {
+export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTransport?: "sse"; configPath?: string; previewBaseDir?: string; workspacePerSession?: boolean } = {}): void {
+  if (options.workspacePerSession !== undefined && (typeof options.workspacePerSession !== "boolean" || options.previewBaseDir === undefined)) {
+    throw new Error("SDK workspacePerSession must be a boolean and requires previewBaseDir.");
+  }
+  if (options.workspacePerSession === false && !isAbsolute(options.previewBaseDir!)) throw new Error("SDK workspacePerSession: false requires an absolute previewBaseDir.");
   const { configPath, previewBaseDir } = resolveTrimmerPaths(getAgentDir(), options);
   let config = { ...defaultConfig };
   try { config = readTrimConfig(configPath); } catch { config.artifactPaths = false; }
@@ -100,13 +104,11 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       ctx.ui.notify(`Invalid Session Trimmer config (${configPath}); using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
-  // The workspace defaults to the session's working directory, so generated artifacts and disposable
-  // previews sit beside the project files instead of in the agent's hidden state directory. A configured
-  // workspaceBaseDir overrides it, and an SDK previewBaseDir keeps its documented per-session nesting.
-  const workspace = trackWorkspace(pi, ctx => {
-    if (options.previewBaseDir !== undefined) return { base: previewBaseDir, layout: "sessions" as const };
-    if (config.workspaceBaseDir !== undefined) return { base: config.workspaceBaseDir, layout: "root" as const };
-    return { base: ctx.cwd, layout: "root" as const };
+  const workspace = trackWorkspace(pi, () => {
+    const sdkOverride = options.previewBaseDir !== undefined;
+    const base = sdkOverride ? previewBaseDir : config.workspaceBaseDir ?? previewBaseDir;
+    const perSession = sdkOverride ? options.workspacePerSession ?? true : config.workspacePerSession;
+    return { base, layout: perSession ? "sessions" : "root" };
   }, () => config.enabled || config.artifactPaths, () => config.artifactPaths);
   pi.on("tool_result", (event, ctx) => {
     const root = workspace.workspace?.previews;

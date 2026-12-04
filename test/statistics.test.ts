@@ -213,6 +213,16 @@ test("configuration validates display mode and enable flag", async t => {
     await writeFile(file, JSON.stringify({ workspaceBaseDir: value }));
     assert.throws(() => readTrimConfig(file), /workspaceBaseDir must be an absolute directory path/);
   }
+  for (const workspacePerSession of [true, false]) {
+    await writeFile(file, JSON.stringify({ workspaceBaseDir, workspacePerSession }));
+    assert.deepEqual(readTrimConfig(file), { ...defaultConfig, workspaceBaseDir, workspacePerSession });
+  }
+  for (const value of ["false", 0, null]) {
+    await writeFile(file, JSON.stringify({ workspaceBaseDir, workspacePerSession: value }));
+    assert.throws(() => readTrimConfig(file), /workspacePerSession must be a boolean/);
+  }
+  await writeFile(file, '{"workspacePerSession":false}');
+  assert.throws(() => readTrimConfig(file), /requires workspaceBaseDir/);
   await writeFile(file, '{"enabled":false}');
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, enabled: false });
   await writeFile(file, '{"enabled":"false"}');
