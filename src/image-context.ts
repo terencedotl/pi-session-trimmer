@@ -244,7 +244,15 @@ export function imageBudgetPrefix(lengths: readonly number[], budget: RequestIma
   return count;
 }
 
-/** Prefer the configured budget, but never evict protected or unrecoverable evidence. */
+/**
+ * Prefer the configured budget, but never evict protected or unrecoverable evidence.
+ *
+ * Protection is scoped to the current task, meaning every message after activeTaskStart. User attachments,
+ * recall results, failed results and results no assistant turn has answered yet are never replaced while
+ * that task runs. Once an assistant turn completes and the user starts a new task, evidence from the
+ * finished task leaves the protected set: it still counts toward the budget and may become a reference, so
+ * the context stops growing without losing recall. Unrecoverable images stay in place regardless of age.
+ */
 export function applyImageBudget(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined, budget: RequestImageBudget, options: {
   raw?: AgentMessage[];
   previous?: ReadonlyMap<string, string>;
@@ -263,6 +271,8 @@ export function applyImageBudget(messages: AgentMessage[], recoverable: (id: str
   }
   const isRetired = retiredPreviews(raw, start, identify, options.readPreviewRoot);
   const protectedIds = new Set<string>();
+  // Current-task evidence: plain user attachments, explicit recall, failures, and results no assistant turn
+  // has answered yet. Everything from finished tasks is deliberately absent so budgets can reclaim it.
   for (let i = start; i < raw.length; i++) {
     const message = raw[i];
     const protect = message.role === "user" || (message.role === "toolResult" && (message.toolName === RECALL_TOOL || message.isError || i > lastProcessed));
@@ -274,6 +284,8 @@ export function applyImageBudget(messages: AgentMessage[], recoverable: (id: str
       if (id && (protect || !isRetired(i, id))) protectedIds.add(id);
     }
   }
+  // Every image in the request counts toward the budget, including protected ones: a bound that protected
+  // evidence alone exceeds is reported through budgetExceeded instead of being enforced by eviction.
   const positions: { i: number; j: number; block: ImageContent }[] = [];
   let remainingBytes = 0;
   for (let i = 0; i < messages.length; i++) {

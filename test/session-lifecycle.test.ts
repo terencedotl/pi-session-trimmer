@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -10,7 +10,7 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, type Model } from "@earendil-works/pi-ai";
 import imageContext, { resolveTrimmerPaths } from "../src/index.ts";
-import { PATH_TOOL, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
+import { PATH_TOOL, createWorkspace, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
 import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTextResults } from "../src/text-context.ts";
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
 
@@ -22,8 +22,9 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
   await mkdir(agentDir);
   await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...config }));
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
-  const workspace = join(agentDir, "session-trimmer", "sessions", manager.getSessionId(), "workspace");
-  const manifestPath = join(workspace, "..", "artifacts.json");
+  // The default workspace is the session's working directory: previews/ and artifacts.json sit beside it.
+  const workspace = cwd;
+  const manifestPath = join(workspace, "artifacts.json");
   const bodies: string[] = [];
   const queue: Step[] = [];
   let serverError: unknown;
@@ -218,7 +219,7 @@ test("path state survives session restart, protects inactive branches and isolat
     let tool: any;
     const pi = {on: (name: string, fn: Function) => hooks.set(name, [...hooks.get(name) ?? [], fn]), registerTool: (value: any) => { tool = value; }, appendEntry: (type: string, data: unknown) => manager.appendCustomEntry(type, data), getActiveTools: () => [PATH_TOOL]} as unknown as ExtensionAPI;
     const ctx = {sessionManager: manager, ui: {notify: (message: string) => assert.fail(message)}} as unknown as ExtensionContext;
-    const tracker = trackWorkspace(pi, () => root, () => true, () => true);
+    const tracker = trackWorkspace(pi, () => ({base: root, layout: "sessions" as const}), () => true, () => true);
     const fire = (name: string, event: object = {}) => { for (const fn of hooks.get(name) ?? []) fn(event, ctx); };
     fire("session_start");
     const workspace = tracker.workspace!;
@@ -327,15 +328,15 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
   if (process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT) await writeFile(process.env.TRIMMER_TEXT_BENCHMARK_OUTPUT, JSON.stringify(results, null, 2) + "\n");
 });
 
-for (const sdkOverride of [false, true]) test(`custom workspace root: ${sdkOverride ? "SDK option takes precedence" : "JSON config controls generated files and manifest"}`, async t => {
+for (const sdkOverride of [false, true]) test(`custom workspace root: ${sdkOverride ? "SDK previewBaseDir stays the parent of per-session directories" : "configured workspaceBaseDir is the workspace root itself"}`, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-custom-base-")));
   t.after(() => rm(root, {recursive: true, force: true}));
   const configuredBase = join(root, "configured"), sdkBase = join(root, "sdk");
   const factory: typeof imageContext = sdkOverride ? (pi, options) => imageContext(pi, {...options, previewBaseDir: sdkBase}) : imageContext;
   const f = await fixture(t, {enabled: false, workspaceBaseDir: configuredBase}, undefined, undefined, undefined, false, factory);
-  const targetBase = sdkOverride ? sdkBase : configuredBase;
-  const sessionDir = join(targetBase, f.manager.getSessionId());
-  const workspace = join(sessionDir, "workspace");
+  // A configured base is used as-is; an SDK previewBaseDir keeps nesting <session-id>/workspace below it.
+  const sessionDir = sdkOverride ? join(sdkBase, f.manager.getSessionId()) : configuredBase;
+  const workspace = sdkOverride ? join(sessionDir, "workspace") : configuredBase;
   await writeFile(join(workspace, "deliverable.txt"), "deliverable");
   const request = await f.run(paths({persist: {add: ["deliverable.txt"]}, upload: {add: ["deliverable.txt"]}, confirm: true}));
   assert(request.includes(workspace));
@@ -344,5 +345,23 @@ for (const sdkOverride of [false, true]) test(`custom workspace root: ${sdkOverr
   assert.deepEqual(manifest.persistPaths, ["deliverable.txt"]);
   assert.deepEqual(manifest.uploadPaths, ["deliverable.txt"]);
   await assert.rejects(f.manifest());
-  if (sdkOverride) await assert.rejects(readFile(join(configuredBase, f.manager.getSessionId(), "artifacts.json")));
+  if (sdkOverride) await assert.rejects(readFile(join(configuredBase, "artifacts.json")));
+});
+
+test("configured workspace base is not nested under a session id", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-flat-base-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const configuredBase = join(root, "workspace");
+  // A configured base is the workspace root itself; the default is the session working directory.
+  const configured = createWorkspace(configuredBase, "session-a", "root");
+  assert.equal(configured.root, configuredBase);
+  assert.equal(configured.directory, configuredBase);
+  assert.equal(configured.previews, join(configuredBase, "previews"));
+  assert.equal(configured.root.includes("session-a"), false);
+  assert.equal((await lstat(join(configuredBase, "previews"))).isDirectory(), true);
+  // The retained SDK layout still nests a session directory below its base.
+  const nested = createWorkspace(configuredBase, "session-b", "sessions");
+  assert.equal(nested.root, join(configuredBase, "session-b", "workspace"));
+  assert.equal(nested.directory, join(configuredBase, "session-b"));
+  assert.equal(nested.previews, join(nested.root, "previews"));
 });

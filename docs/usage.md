@@ -44,17 +44,32 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
 
 ## Session workspace
 
-To set an independent workspace location, add the optional absolute path `workspaceBaseDir` to `session-trimmer.json`:
+The workspace defaults to the session's working directory, so generated artifacts and disposable previews sit beside the project files instead of a hidden agent-state directory. `previews/` and `artifacts.json` are created there when context trimming or path management is enabled, alongside whatever subdirectories the model creates for inputs, sources, outputs and drafts:
+
+```
+<session working directory>/
+  previews/<group>/v1.png   disposable, replaceable previews
+  artifacts.json            the session's path intents
+  output/ scripts/ ...      generated artifacts, laid out by the model
+```
+
+No per-session nesting is added in this mode: one directory is one workspace, which suits a sandbox that mounts a single directory and runs one session in it. Files are never moved or deleted.
+
+To point the workspace elsewhere, add the optional absolute path `workspaceBaseDir` to `session-trimmer.json`:
 
 ```json
 {
-  "workspaceBaseDir": "/sandbox/artifacts/sessions"
+  "workspaceBaseDir": "/sandbox/artifacts"
 }
 ```
 
-The configured directory is the parent of the per-session directories, containing `<session-id>/workspace/` and `<session-id>/artifacts.json`. This works with the Pi CLI and RPC mode without changing `PI_CODING_AGENT_DIR` or Pi's session history directory. An explicit SDK `previewBaseDir` takes precedence, followed by `workspaceBaseDir`, then the existing legacy/default location. Omit the setting to preserve the default behavior. Use an absolute, writable directory visible inside the agent's filesystem; restart or reload the extension after changing it. Changing the location does not migrate existing files; use the same base when resuming a session.
+The configured directory is the workspace root itself; `previews/` and `artifacts.json` are created directly inside it, exactly as in the default mode. Use an absolute, writable directory visible inside the agent's filesystem, and restart or reload the extension after changing it. Changing the location does not migrate existing files, so use the same base when resuming a session.
 
-Without a base override, Trimmer creates `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` (or uses the retained legacy base) when context trimming or path management is enabled. The model organizes generated artifacts beneath it; the sibling `artifacts.json` contains the session's path intents. Files are never moved or deleted. When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `workspace/previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. Configure screenshot and render outputs to use that group; if a tool fixes its output path, the agent can copy the disposable preview into the group before reading it. Use a different stable group for another iterative view. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer semantic relationships between unrelated paths. Although `dashboard-v1/` and `dashboard-v2/` are both recognized groups, their images cannot replace each other through this mechanism. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. SDK hosts may override the configured base with `previewBaseDir` when tools use an isolated accessible filesystem. With a custom `configPath`, the default workspace is relative to the configuration directory. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location are not moved or implicitly included in the new workspace; they remain subject to the host's ordinary retention policy.
+An SDK `previewBaseDir` keeps the older layout: it is the parent of the per-session directories and produces `<base>/<session-id>/workspace/` with a sibling `<session-id>/artifacts.json`. Precedence is SDK `previewBaseDir`, then `workspaceBaseDir`, then the session working directory.
+
+When image trimming is eligible and `read` is enabled, the system prompt supplies the actual `previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. Configure screenshot and render outputs to use that group; if a tool fixes its output path, the agent can copy the disposable preview into the group before reading it. Use a different stable group for another iterative view. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer semantic relationships between unrelated paths. Although `dashboard-v1/` and `dashboard-v2/` are both recognized groups, their images cannot replace each other through this mechanism. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. The extension creates directories, never moves, overwrites, or deletes files. If the workspace is unavailable, conservative image handling continues. The workspace root may itself be a symlink, a mount point or a Windows short name; each artifact path must still resolve without aliasing and stay inside the root.
+
+Upgrading keeps earlier sessions working only where their paths still resolve: a workspace created by an older release under `~/.pi/agent/session-trimmer/sessions/<session-id>/workspace/` (or the older `image-context-trimmer/sessions/` root) is not migrated, moved, or deleted. Resuming such a session now uses the working directory, so its recorded artifact paths no longer apply; set `workspaceBaseDir` to the previous base and re-open the session there to keep using the old layout. Existing v0.7.0 preview directories at the former `sessions/<session-id>/previews/` location remain subject to the host's ordinary retention policy.
 
 ## Custom preview tools
 

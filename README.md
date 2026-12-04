@@ -15,14 +15,14 @@ Version `1.0.1` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#
 ## Features
 
 - Remove redundant image context and recall originals on demand.
-- Group replaceable previews by session directories and report grouping usage.
+- Group replaceable previews by first-level directory in the workspace and report grouping usage.
 - Balance image trimming against cache costs and optional compaction deferral.
 - Bound request image traffic while protecting evidence; optionally trim replaceable text results.
 - Maintain persistence and upload path lists without moving, deleting, or uploading files.
 
 ## Usage
 
-Works without additional configuration. Set `workspaceBaseDir` in `session-trimmer.json` to choose an independent workspace. Run `/trimmer status` to view statistics or `/trimmer on` / `/trimmer off` to toggle trimming.
+Works without additional configuration: the workspace defaults to the session's working directory, so artifacts and previews stay beside the project files. Set `workspaceBaseDir` in `session-trimmer.json` to use another directory. Run `/trimmer status` to view statistics or `/trimmer on` / `/trimmer off` to toggle trimming.
 
 [Usage, configuration and upgrades](docs/usage.md) · [Artifact integration](docs/artifact-manifest.md)
 

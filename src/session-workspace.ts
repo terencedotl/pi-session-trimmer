@@ -28,22 +28,42 @@ export interface SessionWorkspace {
   previews: string;
 }
 
+/**
+ * How a base becomes a workspace. `root` uses the base directory itself: artifacts.json and previews/ sit
+ * beside the files written there, which is what a project directory or a mounted sandbox workspace wants.
+ * `sessions` nests `<session-id>/workspace` below the base and is kept for SDK hosts that already place the
+ * base that way.
+ */
+export type WorkspaceLayout = "sessions" | "root";
+
 const emptyPaths = (): ArtifactPaths => ({ persistPaths: [], uploadPaths: [] });
 const unique = (paths: string[]) => [...new Set(paths)].sort();
 
-function directory(parent: string, name: string): string {
-  const path = join(parent, name);
+/**
+ * Ensure `path` is a directory. An existing base may legitimately be a symlink, a Windows 8.3 short name,
+ * or a mount point, so only directories this module creates itself are required to survive realpath
+ * canonicalization; containment is instead enforced per artifact path by inspectPath.
+ */
+function directory(path: string, created = false): string {
   mkdirSync(path, { mode: 0o700, recursive: true });
-  if (realpathSync(path) !== path || !lstatSync(path).isDirectory()) throw new Error("Workspace directory is aliased or outside its session.");
+  if (!lstatSync(path).isDirectory()) throw new Error("Workspace path is not a directory.");
+  if (created && realpathSync(path) !== path) throw new Error("Workspace directory is aliased or outside its session.");
   return path;
 }
 
-export function createWorkspace(base: string, sessionId: string): SessionWorkspace {
+const child = (parent: string, name: string) => directory(join(parent, name), true);
+
+export function createWorkspace(base: string, sessionId: string, layout: WorkspaceLayout = "root"): SessionWorkspace {
   if (!SESSION_ID.test(sessionId)) throw new Error("Invalid session ID.");
+  if (layout === "root") {
+    // The base is the workspace root; artifacts.json and previews/ live directly in it.
+    const root = directory(base);
+    return { sessionId, directory: root, root, previews: child(root, "previews") };
+  }
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  const session = directory(realpathSync(base), sessionId);
-  const root = directory(session, "workspace");
-  return { sessionId, directory: session, root, previews: directory(root, "previews") };
+  const session = child(realpathSync(base), sessionId);
+  const root = child(session, "workspace");
+  return { sessionId, directory: session, root, previews: child(root, "previews") };
 }
 
 function normalizePath(path: string): string {
@@ -57,7 +77,9 @@ function normalizePath(path: string): string {
 export function inspectPath(root: string, path: string): string {
   const normalized = normalizePath(path);
   const candidate = join(root, ...normalized.split("/"));
-  if (relative(root, candidate).split(sep).join("/") !== normalized || realpathSync(candidate) !== candidate || realpathSync(root) !== root) {
+  // The root may be a symlink or a Windows short name; what must not alias is the artifact path itself,
+  // and it must stay below the root once both are canonicalized.
+  if (realpathSync(candidate) !== candidate || relative(realpathSync(root), candidate).split(sep).join("/") !== normalized) {
     throw new Error("Artifact path must be within this workspace without symlinks.");
   }
   const stat = lstatSync(candidate);
@@ -100,7 +122,7 @@ function recordedPaths(ctx: ExtensionContext, workspace: SessionWorkspace) {
   return { current, protectedPaths };
 }
 
-export function trackWorkspace(pi: ExtensionAPI, getBase: () => string, useWorkspace: () => boolean, usePaths: () => boolean) {
+export function trackWorkspace(pi: ExtensionAPI, getBase: (ctx: ExtensionContext) => { base: string; layout: WorkspaceLayout }, useWorkspace: () => boolean, usePaths: () => boolean) {
   let active: { ctx: ExtensionContext; workspace: SessionWorkspace; revision?: number; ready: boolean; usable: boolean } | undefined;
   let paths = emptyPaths();
   let protectedPaths: string[] = [];
@@ -137,7 +159,8 @@ export function trackWorkspace(pi: ExtensionAPI, getBase: () => string, useWorks
     paths = emptyPaths(); protectedPaths = []; reset();
     if (!useWorkspace()) return;
     try {
-      const workspace = createWorkspace(getBase(), ctx.sessionManager.getSessionId());
+      const { base, layout } = getBase(ctx);
+      const workspace = createWorkspace(base, ctx.sessionManager.getSessionId(), layout);
       active = { ctx, workspace, ready: false, usable: true };
       // Invalidate an existing ready snapshot even if restoring the session records fails.
       publish(false);

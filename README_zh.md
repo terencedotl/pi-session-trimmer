@@ -15,14 +15,14 @@ pi install npm:pi-session-trimmer
 ## 核心功能
 
 - 裁剪冗余图片上下文，并按需召回原图。
-- 按会话目录对可替换预览分组，并报告分组利用情况。
+- 按工作区第一级目录对可替换预览分组，并报告分组利用情况。
 - 平衡图片裁剪与缓存成本，并可选延后自动压缩。
 - 限制请求图片流量并保护证据；可选裁剪可替换文本结果。
 - 维护持久化和上传路径清单，不移动、删除或上传文件。
 
 ## 使用
 
-无需额外配置。可通过 `session-trimmer.json` 的 `workspaceBaseDir` 指定独立工作区。使用 `/trimmer status` 查看统计，或通过 `/trimmer on` / `/trimmer off` 开关裁剪。
+无需额外配置：工作区默认就是会话的工作目录，产物和预览与项目文件放在一起。可通过 `session-trimmer.json` 的 `workspaceBaseDir` 改用其他目录。使用 `/trimmer status` 查看统计，或通过 `/trimmer on` / `/trimmer off` 开关裁剪。
 
 [使用、配置与升级说明（英文）](docs/usage.md) · [文件归档接入（英文）](docs/artifact-manifest.md)
 

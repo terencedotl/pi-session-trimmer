@@ -100,8 +100,14 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       ctx.ui.notify(`Invalid Session Trimmer config (${configPath}); using defaults with artifact paths disabled. ${error instanceof Error ? error.message : ""}`, "warning");
     }
   });
-  const workspace = trackWorkspace(pi, () => options.previewBaseDir === undefined ? config.workspaceBaseDir ?? previewBaseDir : previewBaseDir,
-    () => config.enabled || config.artifactPaths, () => config.artifactPaths);
+  // The workspace defaults to the session's working directory, so generated artifacts and disposable
+  // previews sit beside the project files instead of in the agent's hidden state directory. A configured
+  // workspaceBaseDir overrides it, and an SDK previewBaseDir keeps its documented per-session nesting.
+  const workspace = trackWorkspace(pi, ctx => {
+    if (options.previewBaseDir !== undefined) return { base: previewBaseDir, layout: "sessions" as const };
+    if (config.workspaceBaseDir !== undefined) return { base: config.workspaceBaseDir, layout: "root" as const };
+    return { base: ctx.cwd, layout: "root" as const };
+  }, () => config.enabled || config.artifactPaths, () => config.artifactPaths);
   pi.on("tool_result", (event, ctx) => {
     const root = workspace.workspace?.previews;
     if (!root || event.toolName !== "read" || event.isError || event.parentToolCallId ||
