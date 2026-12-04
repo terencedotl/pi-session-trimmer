@@ -9,8 +9,8 @@ import type { PreviewUsage } from "./image-context.ts";
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
-export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; compactionGuard: boolean; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig; artifactPaths: boolean; trimTextResults: boolean; workspaceBaseDir?: string; sandboxMode: boolean }
-export const defaultConfig: TrimConfig = { enabled: true, display: "summary", ...defaultCachePolicy, compactionGuard: false, artifactPaths: true, trimTextResults: false, sandboxMode: false, maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
+export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; measureRequestBytes: boolean; compactionGuard: boolean; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig; artifactPaths: boolean; trimTextResults: boolean; workspaceBaseDir?: string; sandboxMode: boolean }
+export const defaultConfig: TrimConfig = { enabled: true, display: "summary", measureRequestBytes: false, ...defaultCachePolicy, compactionGuard: false, artifactPaths: true, trimTextResults: false, sandboxMode: false, maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
 
 export function readTrimConfig(path: string): TrimConfig {
   let data: unknown;
@@ -22,7 +22,7 @@ export function readTrimConfig(path: string): TrimConfig {
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("Expected a configuration object.");
   if ("workspacePerSession" in data) throw new Error("workspacePerSession is no longer supported; use sandboxMode.");
-  const { enabled, display, artifactPaths, trimTextResults, workspaceBaseDir, sandboxMode, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
+  const { enabled, display, measureRequestBytes, artifactPaths, trimTextResults, workspaceBaseDir, sandboxMode, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
   if (workspaceBaseDir !== undefined && (typeof workspaceBaseDir !== "string" || !isAbsolute(workspaceBaseDir) || workspaceBaseDir.includes("\0"))) {
     throw new Error("workspaceBaseDir must be an absolute directory path.");
   }
@@ -32,6 +32,7 @@ export function readTrimConfig(path: string): TrimConfig {
   if (trimTextResults !== undefined && typeof trimTextResults !== "boolean") throw new Error("trimTextResults must be a boolean.");
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("enabled must be a boolean.");
   if (display !== undefined && display !== "summary" && display !== "off") throw new Error("display must be summary or off.");
+  if (measureRequestBytes !== undefined && typeof measureRequestBytes !== "boolean") throw new Error("measureRequestBytes must be a boolean.");
   if (cacheAware !== undefined && typeof cacheAware !== "boolean") throw new Error("cacheAware must be a boolean.");
   if (compactionGuard !== undefined && typeof compactionGuard !== "boolean") throw new Error("compactionGuard must be a boolean.");
   if (maxRequestImages !== undefined && (!Number.isSafeInteger(maxRequestImages) || maxRequestImages < 0)) throw new Error("maxRequestImages must be a non-negative integer.");
@@ -42,7 +43,7 @@ export function readTrimConfig(path: string): TrimConfig {
   if (maxDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxDeferredBase64Bytes) || maxDeferredBase64Bytes < 0)) throw new Error("maxDeferredBase64Bytes must be a non-negative integer.");
   if (maxCumulativeDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxCumulativeDeferredBase64Bytes) || maxCumulativeDeferredBase64Bytes < 0)) throw new Error("maxCumulativeDeferredBase64Bytes must be a non-negative integer.");
   const artifactManifest = parseArtifactConfig((data as Record<string, unknown>).artifactManifest);
-  return { ...(artifactManifest ? { artifactManifest } : {}), ...(workspaceBaseDir !== undefined ? { workspaceBaseDir } : {}), enabled: enabled ?? defaultConfig.enabled, display: display ?? defaultConfig.display, artifactPaths: artifactPaths ?? defaultConfig.artifactPaths, trimTextResults: trimTextResults ?? defaultConfig.trimTextResults, sandboxMode: sandboxMode ?? defaultConfig.sandboxMode,
+  return { ...(artifactManifest ? { artifactManifest } : {}), ...(workspaceBaseDir !== undefined ? { workspaceBaseDir } : {}), enabled: enabled ?? defaultConfig.enabled, display: display ?? defaultConfig.display, measureRequestBytes: measureRequestBytes ?? defaultConfig.measureRequestBytes, artifactPaths: artifactPaths ?? defaultConfig.artifactPaths, trimTextResults: trimTextResults ?? defaultConfig.trimTextResults, sandboxMode: sandboxMode ?? defaultConfig.sandboxMode,
     cacheAware: cacheAware ?? defaultConfig.cacheAware, cacheHorizonRequests: cacheHorizonRequests ?? defaultConfig.cacheHorizonRequests,
     maxDeferredBase64Bytes: maxDeferredBase64Bytes ?? defaultConfig.maxDeferredBase64Bytes,
     maxCumulativeDeferredBase64Bytes: maxCumulativeDeferredBase64Bytes ?? defaultConfig.maxCumulativeDeferredBase64Bytes,
@@ -56,6 +57,10 @@ export function readTrimConfig(path: string): TrimConfig {
 export interface ProjectionMetrics {
   imageBlocks: number;
   imageBase64Bytes: number;
+  userImageBlocks: number;
+  userImageBase64Bytes: number;
+  toolImageBlocks: number;
+  toolImageBase64Bytes: number;
   omittedImages: number;
   omittedBase64Bytes: number;
   referenceBytes: number;
@@ -65,7 +70,7 @@ export interface ProjectionMetrics {
 }
 
 export function measureProjection(messages: readonly AgentMessage[], projected?: { messages: readonly AgentMessage[]; omittedImages: number; omittedBase64Bytes: number; budgetImages?: number; budgetBytes?: number; budgetExceededProjections?: number }): ProjectionMetrics {
-  const metrics = { imageBlocks: 0, imageBase64Bytes: 0, omittedImages: projected?.omittedImages ?? 0, omittedBase64Bytes: projected?.omittedBase64Bytes ?? 0, referenceBytes: 0, budgetImages: projected?.budgetImages ?? 0, budgetBytes: projected?.budgetBytes ?? 0, budgetExceededProjections: projected?.budgetExceededProjections ?? 0 };
+  const metrics = { imageBlocks: 0, imageBase64Bytes: 0, userImageBlocks: 0, userImageBase64Bytes: 0, toolImageBlocks: 0, toolImageBase64Bytes: 0, omittedImages: projected?.omittedImages ?? 0, omittedBase64Bytes: projected?.omittedBase64Bytes ?? 0, referenceBytes: 0, budgetImages: projected?.budgetImages ?? 0, budgetBytes: projected?.budgetBytes ?? 0, budgetExceededProjections: projected?.budgetExceededProjections ?? 0 };
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i];
     if ((message.role !== "user" && message.role !== "toolResult") || !Array.isArray(message.content)) continue;
@@ -75,6 +80,13 @@ export function measureProjection(messages: readonly AgentMessage[], projected?:
       if (block.type !== "image") continue;
       metrics.imageBlocks++;
       metrics.imageBase64Bytes += block.data.length;
+      if (message.role === "user") {
+        metrics.userImageBlocks++;
+        metrics.userImageBase64Bytes += block.data.length;
+      } else {
+        metrics.toolImageBlocks++;
+        metrics.toolImageBase64Bytes += block.data.length;
+      }
       if (after && (after.role === "user" || after.role === "toolResult") && Array.isArray(after.content)) {
         const replacement = after.content[j];
         if (replacement?.type === "text") metrics.referenceBytes += Buffer.byteLength(replacement.text);
@@ -86,7 +98,47 @@ export function measureProjection(messages: readonly AgentMessage[], projected?:
 
 export type BypassReason = "disabled" | "model has no image input" | "unsupported or incremental API" | "recall tool unavailable";
 
+export function measureProviderPayload(payload: unknown): number | undefined {
+  try {
+    const serialized = JSON.stringify(payload);
+    return serialized === undefined ? undefined : Buffer.byteLength(serialized);
+  } catch {
+    return undefined;
+  }
+}
+
+interface RuntimeMetrics {
+  projectionCalls: number;
+  projectionMs: number;
+  maxProjectionMs: number;
+  providerRequests: number;
+  providerResponses: number;
+  nonSuccessResponses: number;
+  lastHttpStatus?: number;
+  timedResponses: number;
+  responseWaitMs: number;
+  maxResponseWaitMs: number;
+  measuredPayloads: number;
+  payloadBytes: number;
+  maxPayloadBytes: number;
+  measurementMs: number;
+  toolResults: number;
+  toolErrors: number;
+  timedTools: number;
+  toolMs: number;
+  maxToolMs: number;
+  assistantErrors: number;
+  assistantAborts: number;
+  settledTasks: number;
+  taskMs: number;
+}
+
+function emptyRuntimeMetrics(): RuntimeMetrics {
+  return { projectionCalls: 0, projectionMs: 0, maxProjectionMs: 0, providerRequests: 0, providerResponses: 0, nonSuccessResponses: 0, timedResponses: 0, responseWaitMs: 0, maxResponseWaitMs: 0, measuredPayloads: 0, payloadBytes: 0, maxPayloadBytes: 0, measurementMs: 0, toolResults: 0, toolErrors: 0, timedTools: 0, toolMs: 0, maxToolMs: 0, assistantErrors: 0, assistantAborts: 0, settledTasks: 0, taskMs: 0 };
+}
+
 export interface TrimStatistics extends ProjectionMetrics {
+  runtime: RuntimeMetrics;
   groupedPreviewImages: number;
   ungroupedToolImages: number;
   previewGroups: number;
@@ -120,7 +172,7 @@ export interface TrimStatistics extends ProjectionMetrics {
 }
 
 export function emptyStatistics(): TrimStatistics {
-  return { groupedPreviewImages: 0, ungroupedToolImages: 0, previewGroups: 0, replacedPreviewGroups: 0, omittedTextResults: 0, omittedTextBytes: 0, textRecallAttempts: 0, successfulTextRecalls: 0, imageBlocks: 0, imageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, budgetExceededProjections: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
+  return { runtime: emptyRuntimeMetrics(), groupedPreviewImages: 0, ungroupedToolImages: 0, previewGroups: 0, replacedPreviewGroups: 0, omittedTextResults: 0, omittedTextBytes: 0, textRecallAttempts: 0, successfulTextRecalls: 0, imageBlocks: 0, imageBase64Bytes: 0, userImageBlocks: 0, userImageBase64Bytes: 0, toolImageBlocks: 0, toolImageBase64Bytes: 0, omittedImages: 0, omittedBase64Bytes: 0, referenceBytes: 0, budgetImages: 0, budgetBytes: 0, budgetExceededProjections: 0, eligibleProjections: 0, optimizedProjections: 0, bypassedProjections: 0, bypassReasons: {}, recallAttempts: 0, successfulRecalls: 0, reportedTokens: 0, reportedResponses: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, cacheEvaluations: 0, cacheDeferrals: 0, deferredBase64Bytes: 0, selectiveProjections: 0, cumulativeBandwidthForces: 0, deferredCompactions: 0, nativeCompactions: 0, nativeCompactionTokens: 0, nativeCompactionUsageRecords: 0 };
 }
 
 // Keep observation identities in memory only; durable cards contain counts.
@@ -144,6 +196,10 @@ export function recordPreviewUsage(stats: TrimStatistics, usage: PreviewUsage): 
 export function recordProjection(stats: TrimStatistics, metrics: ProjectionMetrics, bypass?: BypassReason): void {
   stats.imageBlocks += metrics.imageBlocks;
   stats.imageBase64Bytes += metrics.imageBase64Bytes;
+  stats.userImageBlocks += metrics.userImageBlocks;
+  stats.userImageBase64Bytes += metrics.userImageBase64Bytes;
+  stats.toolImageBlocks += metrics.toolImageBlocks;
+  stats.toolImageBase64Bytes += metrics.toolImageBase64Bytes;
   stats.omittedImages += metrics.omittedImages;
   stats.omittedBase64Bytes += metrics.omittedBase64Bytes;
   stats.referenceBytes += metrics.referenceBytes;
@@ -179,6 +235,7 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
   box.addChild(new Text(`${theme.fg("accent", "Session Trimmer")} · ${scope}`, 0, 0));
   if (data.scope === "session") box.addChild(new Text(`Trimming: ${data.config.enabled ? "on" : "off"} · Image projection: ${data.bypass ? "bypassed" : "eligible"} · Auto display: ${data.config.display}`, 0, 0));
   box.addChild(new Text(`Image blocks ${s.imageBlocks} → ${s.imageBlocks - s.omittedImages} · ${s.omittedImages} replaced · Base64 omitted ${formatBytes(s.omittedBase64Bytes)}${percent}`, 0, 0));
+  if (s.runtime && (s.runtime.providerRequests || s.runtime.assistantErrors || s.runtime.toolErrors)) box.addChild(new Text(`Observed payloads: ${s.runtime.providerRequests} · assistant errors: ${s.runtime.assistantErrors} · tool errors: ${s.runtime.toolErrors}`, 0, 0));
   if ((s.groupedPreviewImages ?? 0) + (s.ungroupedToolImages ?? 0) > 0) box.addChild(new Text(`Tool images: ${s.groupedPreviewImages} grouped / ${s.ungroupedToolImages} ungrouped · Preview groups: ${s.replacedPreviewGroups}/${s.previewGroups} with replacements`, 0, 0));
   if (s.budgetImages > 0) box.addChild(new Text(`Request budget: ${s.budgetImages} image(s) replaced · ${formatBytes(s.budgetBytes)} removed (target ${data.config.maxRequestImages || "off"} images / ${data.config.maxRequestImageBytes ? formatBytes(data.config.maxRequestImageBytes) : "off"})`, 0, 0));
   if (s.budgetExceededProjections > 0) box.addChild(new Text(`Request budget exceeded in ${s.budgetExceededProjections} projection(s); protected images retained.`, 0, 0));
@@ -198,7 +255,16 @@ export const renderStatistics: EntryRenderer<StatsEntryData> = (entry, { expande
     box.addChild(new Text([
       `Base64 in image context: ${formatBytes(s.imageBase64Bytes)} → ${formatBytes(s.imageBase64Bytes - s.omittedBase64Bytes)}`,
       `Replacement text: ${formatBytes(s.referenceBytes)} · net content omitted: ${formatBytes(s.omittedBase64Bytes - s.referenceBytes)}`,
-      `Projections: ${s.eligibleProjections} eligible · ${s.optimizedProjections} optimized · ${s.bypassedProjections} bypassed`,
+      `Projections (including previews): ${s.eligibleProjections} eligible · ${s.optimizedProjections} optimized · ${s.bypassedProjections} bypassed`,
+      ...(s.userImageBlocks !== undefined ? [`Projection input: user images ${s.userImageBlocks} / ${formatBytes(s.userImageBase64Bytes)} · tool images ${s.toolImageBlocks} / ${formatBytes(s.toolImageBase64Bytes)}`] : []),
+      ...(s.runtime ? [
+        `Provider hooks: ${s.runtime.providerRequests} payloads · ${s.runtime.providerResponses} responses · ${s.runtime.nonSuccessResponses} non-2xx · last HTTP ${s.runtime.lastHttpStatus ?? "n/a"}`,
+        `Observed payload-to-response interval: ${s.runtime.responseWaitMs.toFixed(1)} ms sum / ${s.runtime.maxResponseWaitMs.toFixed(1)} ms max (${s.runtime.timedResponses} sequential observations)`,
+        `JSON payload at hook: ${s.runtime.measuredPayloads ? formatBytes(s.runtime.payloadBytes) + " total / " + formatBytes(s.runtime.maxPayloadBytes) + " max" : "not measured"} (${s.runtime.measuredPayloads}/${s.runtime.providerRequests} payloads; measurement ${s.runtime.measurementMs.toFixed(1)} ms)`,
+        `Trimmer projection time: ${s.runtime.projectionMs.toFixed(1)} ms total / ${s.runtime.maxProjectionMs.toFixed(1)} ms max (${s.runtime.projectionCalls} calls)`,
+        `Tool results: ${s.runtime.toolResults} · errors ${s.runtime.toolErrors} · execution ${s.runtime.toolMs.toFixed(1)} ms sum / ${s.runtime.maxToolMs.toFixed(1)} ms max (${s.runtime.timedTools} timed)`,
+        `Assistant errors: ${s.runtime.assistantErrors} · aborts: ${s.runtime.assistantAborts} · settled tasks: ${s.runtime.settledTasks} · elapsed ${(s.runtime.taskMs / 1000).toFixed(2)} s`,
+      ] : []),
       `Pi-reported total tokens: ${s.reportedResponses ? s.reportedTokens.toLocaleString("en-US") : "n/a"} (not tokens saved)`,
       ...(s.nativeCompactions !== undefined && s.nativeCompactions > 0 ? [`Native compactions completed: ${s.nativeCompactions} · summary tokens: ${s.nativeCompactionUsageRecords ? s.nativeCompactionTokens.toLocaleString("en-US") : "n/a"} (${s.nativeCompactionUsageRecords} with reported usage)`] : []),
       ...(s.inputTokens !== undefined ? [`Input ${s.inputTokens.toLocaleString("en-US")} · cache read ${s.cacheReadTokens.toLocaleString("en-US")} · cache write ${s.cacheWriteTokens.toLocaleString("en-US")} · output ${s.outputTokens.toLocaleString("en-US")}`] : []),

@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ContextWithSystemEvent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
@@ -9,7 +9,7 @@ import { findTextResult, projectTextResults, READ_TEXT_GROUP_DETAIL, RECALL_TEXT
 import { chooseProjection, remainingDeferredBytes, snapshotProjection, type CacheDecision, type WarmProjection } from "./cache-economics.ts";
 import { thresholdDeferral } from "./compaction.ts";
 import { applyImageBudget, findImage, indexSourceImages, matchPreviewDir, projectImages, READ_PREVIEW_DIR_DETAIL, RECALL_TOOL, resolvePreviewPath, supportsProjection, type PreviewUsage } from "./image-context.ts";
-import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, recordPreviewUsage, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
+import { defaultConfig, emptyStatistics, measureProjection, measureProviderPayload, readTrimConfig, recordPreviewUsage, recordProjection, renderStatistics, STATS_ENTRY, type BypassReason, type StatsEntryData, type TrimStatistics } from "./statistics.ts";
 
 export function resolveTrimmerPaths(agentDir: string, options: { configPath?: string; previewBaseDir?: string } = {}) {
   const configPath = options.configPath ?? join(agentDir, "session-trimmer.json");
@@ -27,6 +27,9 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   let readPreviewRoot: string | undefined;
   let session = emptyStatistics();
   let task: TrimStatistics | undefined;
+  let taskStartedAt: number | undefined;
+  // null means another payload was observed before a response; timing is ambiguous.
+  let requestStartedAt: number | null | undefined;
   let previous: WarmProjection | undefined;
   let pending: ReturnType<typeof chooseProjection>["snapshot"];
   let previousBudget: ReadonlyMap<string, string> | undefined;
@@ -89,6 +92,8 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   pi.on("session_start", (_event, ctx) => {
     session = emptyStatistics();
     task = undefined;
+    taskStartedAt = undefined;
+    requestStartedAt = undefined;
     resetCache();
     readPreviewRoot = undefined;
     try {
@@ -136,8 +141,25 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     if (event.systemPromptOptions.forceSystemPrompt !== undefined) event.systemPromptOptions.forceSystemPrompt += `\n\n<image_context_trimmer>\n${guidance}\n</image_context_trimmer>`;
   });
   const artifacts = trackArtifacts(pi, () => config.artifactManifest);
-  pi.on("agent_start", () => { task ??= emptyStatistics(); });
-  pi.on("before_provider_request", () => {
+  pi.on("agent_start", () => {
+    task ??= emptyStatistics();
+    taskStartedAt ??= performance.now();
+    requestStartedAt = undefined;
+  });
+  pi.on("before_provider_request", event => {
+    const started = performance.now();
+    const payloadBytes = config.measureRequestBytes ? measureProviderPayload(event.payload) : undefined;
+    const measured = performance.now();
+    forStats(({ runtime }) => {
+      runtime.providerRequests++;
+      if (config.measureRequestBytes) runtime.measurementMs += measured - started;
+      if (payloadBytes !== undefined) {
+        runtime.measuredPayloads++;
+        runtime.payloadBytes += payloadBytes;
+        runtime.maxPayloadBytes = Math.max(runtime.maxPayloadBytes, payloadBytes);
+      }
+    });
+    requestStartedAt = requestStartedAt === undefined ? measured : null;
     // Count an issued logical projection once, not context previews, retries, or cache-warming replays.
     if (!task || (!pending && !pendingBudget && !pendingText && !pendingPreview) || sent) return;
     sent = true;
@@ -153,6 +175,31 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       if (decision.reason !== "deferred" && bytes > 0) stats.selectiveProjections++;
       if (decision.reason === "cumulative bandwidth limit") stats.cumulativeBandwidthForces++;
       stats.lastCacheDecision = decision;
+    });
+  });
+  pi.on("after_provider_response", event => {
+    const elapsed = typeof requestStartedAt === "number" ? performance.now() - requestStartedAt : undefined;
+    requestStartedAt = undefined;
+    forStats(({ runtime }) => {
+      runtime.providerResponses++;
+      runtime.lastHttpStatus = event.status;
+      if (event.status < 200 || event.status >= 300) runtime.nonSuccessResponses++;
+      if (elapsed !== undefined) {
+        runtime.timedResponses++;
+        runtime.responseWaitMs += elapsed;
+        runtime.maxResponseWaitMs = Math.max(runtime.maxResponseWaitMs, elapsed);
+      }
+    });
+  });
+  pi.on("tool_execution_end", event => {
+    forStats(({ runtime }) => {
+      runtime.toolResults++;
+      if (event.isError) runtime.toolErrors++;
+      if (event.durationMs !== undefined && Number.isFinite(event.durationMs) && event.durationMs >= 0) {
+        runtime.timedTools++;
+        runtime.toolMs += event.durationMs;
+        runtime.maxToolMs = Math.max(runtime.maxToolMs, event.durationMs);
+      }
     });
   });
   pi.on("model_select", resetCache);
@@ -171,6 +218,11 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   pi.on("turn_end", event => {
     if (event.message.role !== "assistant") return;
     const { usage, stopReason } = event.message;
+    requestStartedAt = undefined;
+    forStats(({ runtime }) => {
+      if (stopReason === "error") runtime.assistantErrors++;
+      if (stopReason === "aborted") runtime.assistantAborts++;
+    });
     if (stopReason === "stop" || stopReason === "toolUse") {
       cacheWriteSeen ||= usage.cacheWrite > 0;
       longCacheWriteSeen ||= (usage.cacheWrite1h ?? 0) > 0;
@@ -198,9 +250,15 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     });
   });
   pi.on("agent_settled", event => {
+    if (taskStartedAt !== undefined) {
+      const elapsed = performance.now() - taskStartedAt;
+      forStats(({ runtime }) => { runtime.settledTasks++; runtime.taskMs += elapsed; });
+    }
+    taskStartedAt = undefined;
+    requestStartedAt = undefined;
     const settled = task;
     task = undefined;
-    if (config.display === "summary" && settled && (settled.imageBlocks > 0 || settled.recallAttempts > 0 || settled.deferredCompactions > 0 || settled.omittedTextResults > 0 || settled.textRecallAttempts > 0)) {
+    if (config.display === "summary" && settled && (settled.imageBlocks > 0 || settled.recallAttempts > 0 || settled.deferredCompactions > 0 || settled.omittedTextResults > 0 || settled.textRecallAttempts > 0 || config.measureRequestBytes || settled.runtime.nonSuccessResponses > 0 || settled.runtime.assistantErrors > 0 || settled.runtime.toolErrors > 0)) {
       appendStats("task", settled, { aborted: event.aborted });
     }
   });
@@ -250,7 +308,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     return { cancel: true };
   });
 
-  pi.on("context_with_system", (event, ctx) => {
+  const projectContext = (event: ContextWithSystemEvent, ctx: ExtensionContext) => {
     artifacts.projected(event.messages);
     pending = undefined;
     pendingDecision = undefined;
@@ -301,6 +359,18 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
     forStats(stats => recordProjection(stats, metrics));
     if (projection.omittedImages) artifacts.projected(event.messages, projection.messages);
     if (text || projection.omittedImages || budgeted.budgetImages) return { messages: budgeted.messages };
+  };
+  pi.on("context_with_system", (event, ctx) => {
+    const started = performance.now();
+    try { return projectContext(event, ctx); }
+    finally {
+      const elapsed = performance.now() - started;
+      forStats(({ runtime }) => {
+        runtime.projectionCalls++;
+        runtime.projectionMs += elapsed;
+        runtime.maxProjectionMs = Math.max(runtime.maxProjectionMs, elapsed);
+      });
+    }
   });
 
   pi.registerCommand("trimmer", {

@@ -12,7 +12,7 @@ import { Type } from "typebox";
 import imageContext from "../src/index.ts";
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
 import { imageId, PREVIEW_GROUP_DETAIL, RECALL_TOOL } from "../src/image-context.ts";
-import { defaultConfig, readTrimConfig, renderStatistics, STATS_ENTRY, type StatsEntryData, type TrimConfig } from "../src/statistics.ts";
+import { defaultConfig, measureProviderPayload, readTrimConfig, renderStatistics, STATS_ENTRY, type StatsEntryData, type TrimConfig } from "../src/statistics.ts";
 
 const fixture = await readFile(new URL("./fixture.png", import.meta.url));
 const image: ImageContent = { type: "image", mimeType: "image/png", data: fixture.toString("base64") };
@@ -33,7 +33,7 @@ const tailImage: ImageContent = (() => {
 const tailImageCount = (body: string) => body.split(tailImage.data).length - 1;
 
 async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = false, options: {
-  warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number; previews?: ImageContent[]; declaredPreviews?: boolean;
+  warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number; previews?: ImageContent[]; declaredPreviews?: boolean; httpFailureAt?: number;
 } = {}) {
   const bodies: string[] = [];
   let previousPrefix: { key: string; tokens: number }[] = [];
@@ -58,6 +58,11 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     bodies.push(Buffer.concat(chunks).toString("utf8"));
+    if (bodies.length === options.httpFailureAt) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Fixture request rejected", type: "invalid_request_error" } }));
+      return;
+    }
     const previewTool = options.previews && bodies.length <= options.previews.length;
     const shouldRecall = recall && bodies.length === (options.previews ? options.previews.length + 1 : 2);
     const longTool = options.warm && (bodies.length === 1 || bodies.length === options.warmAgainAt);
@@ -115,6 +120,10 @@ test("settled tasks render durable cards, report recalls and token usage without
   assert.equal(first.scope, "task");
   assert.equal(first.stats.imageBlocks, 1);
   assert.equal(first.stats.omittedImages, 0);
+  assert.equal(first.stats.runtime.providerRequests, 1);
+  assert.equal(first.stats.runtime.providerResponses, 1);
+  assert.equal(first.stats.runtime.measuredPayloads, 0);
+  assert.equal(first.stats.runtime.projectionCalls, 1);
   await session.prompt("Revisit the image");
   assert.equal(entries().length, 2, "one card per settled task, not per model request");
   const stats = entries()[1].data.stats;
@@ -123,6 +132,18 @@ test("settled tasks render durable cards, report recalls and token usage without
   assert.equal(stats.imageBlocks, 3);
   assert.equal(stats.omittedImages, 2);
   assert.equal(stats.omittedBase64Bytes, 2 * image.data.length);
+  assert.equal(stats.userImageBlocks, 2);
+  assert.equal(stats.toolImageBlocks, 1);
+  assert.equal(stats.userImageBase64Bytes + stats.toolImageBase64Bytes, stats.imageBase64Bytes);
+  assert.equal(stats.runtime.providerRequests, 2);
+  assert.equal(stats.runtime.providerResponses, 2);
+  assert.equal(stats.runtime.timedResponses, 2);
+  assert.equal(stats.runtime.toolResults, 1);
+  assert.equal(stats.runtime.timedTools, 1);
+  assert.equal(stats.runtime.toolErrors, 0);
+  assert.equal(stats.runtime.settledTasks, 1);
+  assert(stats.runtime.taskMs > 0);
+  assert(stats.runtime.projectionMs >= stats.runtime.maxProjectionMs);
   assert(stats.referenceBytes > 0 && stats.referenceBytes < stats.omittedBase64Bytes);
   assert.equal(stats.recallAttempts, 1);
   assert.equal(stats.successfulRecalls, 1);
@@ -149,6 +170,8 @@ test("settled tasks render durable cards, report recalls and token usage without
   assert(compact.includes("2 replaced"));
   assert(!compact.includes("Pi-reported"));
   assert(expanded.includes("Pi-reported total tokens: 20"));
+  assert(expanded.includes("Provider hooks: 2 payloads"));
+  assert(expanded.includes("JSON payload at hook: not measured"));
   // Previously persisted cards lack the new counters and cumulative budget.
   const legacy = JSON.parse(JSON.stringify(card));
   delete legacy.data.stats.deferredBase64Bytes;
@@ -158,10 +181,79 @@ test("settled tasks render durable cards, report recalls and token usage without
   delete legacy.data.stats.ungroupedToolImages;
   delete legacy.data.stats.previewGroups;
   delete legacy.data.stats.replacedPreviewGroups;
+  delete legacy.data.stats.runtime;
+  delete legacy.data.stats.userImageBlocks;
+  delete legacy.data.stats.userImageBase64Bytes;
+  delete legacy.data.stats.toolImageBlocks;
+  delete legacy.data.stats.toolImageBase64Bytes;
+  delete legacy.data.config.measureRequestBytes;
   delete legacy.data.config.maxCumulativeDeferredBase64Bytes;
   const restoredCard = renderStatistics(legacy, { ...opts, expanded: true }, theme)!.render(100).join("\n");
   assert(restoredCard.includes("Pi-reported total tokens: 20"));
   assert(!restoredCard.includes("undefined") && !restoredCard.includes("NaN"));
+});
+
+test("opt-in payload measurements match actual HTTP JSON bytes and exclude unsent projections", async t => {
+  const { session, bodies, entries } = await setup(t, { measureRequestBytes: true }, true);
+  await session.prompt("Inspect the image.", { images: [image] });
+  await session.prompt("Recall the original. 测量");
+  const stats = entries().at(-1)!.data.stats.runtime;
+  const taskBytes = bodies.slice(1).map(body => Buffer.byteLength(body));
+  assert.equal(stats.providerRequests, taskBytes.length);
+  assert.equal(stats.measuredPayloads, taskBytes.length);
+  assert.equal(stats.payloadBytes, taskBytes.reduce((sum, bytes) => sum + bytes, 0));
+  assert.equal(stats.maxPayloadBytes, Math.max(...taskBytes));
+  assert(stats.measurementMs >= 0);
+  const before = bodies.length;
+  await session.agent.transformContext?.(session.messages);
+  await session.prompt("/trimmer status");
+  const total = entries().at(-1)!.data.stats.runtime;
+  assert.equal(bodies.length, before);
+  assert.equal(total.providerRequests, before);
+  assert.equal(total.measuredPayloads, before);
+  assert.equal(total.payloadBytes, bodies.reduce((sum, body) => sum + Buffer.byteLength(body), 0));
+  assert(total.projectionCalls > total.providerRequests);
+  const durable = JSON.stringify(entries());
+  assert(!durable.includes(image.data) && !durable.includes("Recall the original") && !durable.includes("local-fixture"));
+});
+
+test("payload diagnostics handle text-only tasks and unsuccessful requests", async t => {
+  const { session, bodies, entries } = await setup(t, { measureRequestBytes: true }, false, { httpFailureAt: 2 });
+  await session.prompt("A text-only task.");
+  assert.equal(entries().at(-1)!.data.stats.runtime.providerRequests, 1);
+  assert.equal(entries().at(-1)!.data.stats.runtime.payloadBytes, Buffer.byteLength(bodies[0]));
+  await session.prompt("A rejected task.");
+  await session.prompt("/trimmer status");
+  const runtime = entries().at(-1)!.data.stats.runtime;
+  assert.equal(runtime.providerRequests, 2);
+  assert.equal(runtime.measuredPayloads, 2);
+  // Pi 1.6's OpenAI adapter throws on HTTP 400 before invoking onResponse.
+  assert.equal(bodies.length, 2);
+  assert.equal(runtime.providerResponses, 1);
+  assert.equal(runtime.nonSuccessResponses, 0);
+  assert.equal(runtime.lastHttpStatus, 200);
+  assert.equal(runtime.assistantErrors, 1);
+});
+
+test("a failed recall is counted as a tool error even without image projections", async t => {
+  const { session, bodies, entries } = await setup(t, undefined, true);
+  await session.prompt("First text task.");
+  await session.prompt("Attempt to retrieve a missing image.");
+  assert.equal(bodies.length, 3);
+  const stats = entries().at(-1)!.data.stats;
+  assert.equal(stats.runtime.toolResults, 1);
+  assert.equal(stats.runtime.toolErrors, 1);
+  assert.equal(stats.recallAttempts, 1);
+  assert.equal(stats.successfulRecalls, 0);
+});
+
+test("unserializable payloads are not recorded as zero-byte requests", () => {
+  const value = { text: "测试\n" };
+  assert.equal(measureProviderPayload(value), Buffer.byteLength(JSON.stringify(value)));
+  assert.equal(measureProviderPayload(undefined), undefined);
+  const cyclic: { self?: unknown } = {};
+  cyclic.self = cyclic;
+  assert.equal(measureProviderPayload(cyclic), undefined);
 });
 
 test("configuration and display commands control cards independently of trimming", async t => {
@@ -231,6 +323,10 @@ test("configuration validates display mode and enable flag", async t => {
   assert.throws(() => readTrimConfig(file), /enabled must be a boolean/);
   await writeFile(file, '{"display":"live"}');
   assert.throws(() => readTrimConfig(file), /display must be summary or off/);
+  await writeFile(file, '{"measureRequestBytes":true}');
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, measureRequestBytes: true });
+  await writeFile(file, '{"measureRequestBytes":"true"}');
+  assert.throws(() => readTrimConfig(file), /measureRequestBytes must be a boolean/);
   await writeFile(file, '{"cacheHorizonRequests":0}');
   assert.throws(() => readTrimConfig(file), /positive integer/);
   await writeFile(file, '{"maxDeferredBase64Bytes":-1}');

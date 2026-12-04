@@ -25,6 +25,7 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
 {
   "enabled": true,
   "display": "summary",
+  "measureRequestBytes": false,
   "cacheAware": true,
   "cacheHorizonRequests": 4,
   "maxDeferredBase64Bytes": 1048576,
@@ -159,10 +160,20 @@ Pi 1.6.0 applies ordinary context handlers before context-with-system handlers, 
 
 | Command | Effect |
 |---|---|
-| `/trimmer status` | Show cumulative statistics since load (image and experimental text projections). |
+| `/trimmer status` | Show cumulative statistics since load (projections, provider observations and runtime diagnostics). |
 | `/trimmer on` / `off` | Enable/disable context trimming; artifact paths remain independent. |
 | `/trimmer display summary` / `display off` | Enable/disable automatic task cards. |
 
 Task cards and `/trimmer status` also show grouped and ungrouped tool images, and the number of distinct preview groups with actual replacements out of the recognized groups. Each successful active-task image tool result is counted once when observed in an issued eligible Trimmer projection; user attachments, recalls and failed results are excluded. Ungrouped images can be legitimate independent evidence, not necessarily missed optimization. A group counts as replaced only when the selected preview lifecycle projection actually replaces an earlier image within that group; cache-deferred candidates, ordinary duplicate or completed-task replacements, and request-budget-only replacements do not count. Group and tool-result identities are held in memory, and only aggregate counts are stored in cards.
 
 Expand the native conversation card with `Ctrl+O` to inspect omitted bytes, image/text recalls, reported token usage/cache-read ratio, estimated break-even, deferred bytes, and compactions. Cards never enter the model context. Commands apply to the loaded session; they do not edit the config file.
+
+### Request and runtime diagnostics
+
+Expanded task cards and `/trimmer status` distinguish computed projections (including unsent context previews) from provider payload and response hook observations. The projection input breakdown counts user and tool-result image blocks and Base64 bytes, including repeated occurrences and recalls. It is not sent traffic. Cache decisions and preview-group observations retain their issued-projection accounting.
+
+Runtime diagnostics include total and maximum Trimmer projection time, observed payload-to-response intervals, the last HTTP status reported by Pi, assistant errors and aborts, tool errors and execution durations, and settled-task elapsed time. Only sequential payload/response observations contribute to the interval; it is not time to first token or a guaranteed HTTP round trip. Provider retries, cache warming, incremental transports and errors can have different hook coverage. For example, an OpenAI-compatible HTTP error can result in an assistant error without a response hook. Counts describe observed hooks, not the provider's actual request or failure totals. Tool times are summed execution durations, which can exceed elapsed time during parallel execution.
+
+Set `measureRequestBytes: true` in the configuration and reload to measure the cumulative and largest UTF-8 JSON serialization of payloads visible to Trimmer at the provider hook. Only successfully serialized payloads count as measured. The option adds a transient serialization and can increase time and memory for large payloads; it is disabled by default. Later extension handlers and transport serialization may change the actual request, and the measurement excludes HTTP headers, compression and network framing. These figures are not network traffic or billing.
+
+Only aggregate counts, durations, and the last observed status are added to cards; no new request bodies, images, prompts, headers, credentials or tool output are retained by these diagnostics. Automatic summaries retain the normal image/text criteria and additionally appear for observed errors or opt-in payload measurements. `display: "off"` still suppresses automatic cards. Manual status also covers successful text-only tasks. These are task/session summaries, not a live watchdog for an unresponsive process.

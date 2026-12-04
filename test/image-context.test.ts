@@ -17,6 +17,23 @@ const secondImage = { ...image, data: Buffer.alloc(1024, 1).toString("base64") }
 const thirdImage = { ...image, data: Buffer.alloc(1024, 2).toString("base64") };
 const result = (target: ImageContent, id: string, toolName = toolResult.toolName): ToolResultMessage => ({ ...toolResult, toolCallId: id, toolName, content: [target] });
 
+test("image-free conversation projections preserve every original message", () => {
+  const history: AgentMessage[] = [
+    user("Read a text result"),
+    assistant("toolUse"),
+    { ...toolResult, content: [{ type: "text", text: "Evidence" }], details: { [PREVIEW_GROUP_DETAIL]: "view" } },
+    assistant(),
+    user("Continue"),
+  ];
+  const projected = projectImages(history, () => true);
+  assert.deepEqual(projected.messages, history);
+  assert.notEqual(projected.messages, history);
+  assert(projected.messages.every((message, index) => message === history[index]));
+  assert.equal(projected.omittedImages, 0);
+  assert.equal(projected.omittedBase64Bytes, 0);
+  assert.deepEqual(projected.previewUsage, { results: [], replacedGroups: new Set() });
+});
+
 test("current-task images remain visible across successful tool calls without mutating the session", () => {
   const original = [user([{ type: "text", text: "inspect" }, image])];
   const history = [...original, assistant("toolUse")];

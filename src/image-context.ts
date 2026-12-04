@@ -153,13 +153,14 @@ export interface PreviewUsage {
 }
 
 export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, readPreviewRoot?: string) {
-  const completedThrough = activeTaskStart(messages) - 1;
   let omittedImages = 0;
   let omittedBase64Bytes = 0;
   const result = messages.slice();
+  const previewUsage: PreviewUsage = { results: [], replacedGroups: new Set() };
+  if (!messages.some(message => imageBlocks(message)?.some(block => block.type === "image"))) return { messages: result, omittedImages, omittedBase64Bytes, previewUsage };
+  const completedThrough = activeTaskStart(messages) - 1;
   const includedImages = new Set<string>();
   const activeImages = new Set<string>();
-  const previewUsage: PreviewUsage = { results: [], replacedGroups: new Set() };
   const isRetired = retiredPreviews(messages, completedThrough + 1, identify, readPreviewRoot);
   for (let i = completedThrough + 1; i < messages.length; i++) {
     for (const block of imageBlocks(messages[i]) ?? []) {
