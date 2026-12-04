@@ -10,7 +10,7 @@ Trim redundant Pi context while preserving evidence and session artifact retenti
 pi install npm:pi-session-trimmer
 ```
 
-Version `1.0.2` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
+Version `1.1.0` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
 
 ## Features
 
@@ -28,9 +28,9 @@ Works without configuration. Final files follow the user or project location. Se
 
 ## Benchmark
 
-![1.0.2 benchmark: no extension, 1.0.1 and 1.0.2](assets/benchmark-comparison.svg)
+![1.1.0 benchmark: no extension, 1.0.2 and 1.1.0](assets/benchmark-comparison.svg)
 
-Docker Pi 1.6.0 mock workflows (2026-12-04): default image and opt-in text request sizes match 1.0.1. Against no extension, cold image Base64 is **16.81% lower** and opt-in text JSON is **17.67% lower**. All required evidence checks passed. [Benchmark details](docs/benchmarks.md).
+Local Pi 1.6.0 mock workflows (2026-12-04): image Base64 matches 1.0.2. Against no extension, cold image Base64 is **16.81% lower** and opt-in text JSON is **20.94% lower**. All required evidence checks passed. [Benchmark details](docs/benchmarks.md).
 
 ## Contributing
 
