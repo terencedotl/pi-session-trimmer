@@ -21,7 +21,7 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
   const agentDir = join(cwd, "agent"), configPath = join(agentDir, "config.json");
   await mkdir(agentDir);
   const {sandboxMode, workspaceBaseDir} = config as {sandboxMode?: boolean; workspaceBaseDir?: string};
-  const base = workspaceBaseDir ?? (sandboxMode ? join(cwd, "sandbox") : join(agentDir, "session-trimmer", "sessions"));
+  const base = workspaceBaseDir ?? (sandboxMode ? join(cwd, "sandbox") : join(agentDir, "session-trimmer", ...(layout === "previous" ? ["sessions"] : [])));
   await writeFile(configPath, JSON.stringify({ display: "off", cacheAware: false, ...config, ...(sandboxMode && !workspaceBaseDir ? {workspaceBaseDir: base} : {}) }));
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
   const workspace = sandboxMode ? base : join(base, manager.getSessionId(), ...(layout === "previous" ? ["workspace"] : []));
@@ -303,13 +303,13 @@ test("session directories use the current configuration and do not migrate old f
   t.after(() => rm(root, {recursive: true, force: true}));
   const preferred = join(root, "session-trimmer.json"), legacy = join(root, "image-context-trimmer.json");
   const legacyBase = join(root, "image-context-trimmer", "sessions");
-  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer", "sessions")});
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer")});
   await writeFile(legacy, '{"artifactPaths":false}');
   await mkdir(legacyBase, {recursive: true});
   await writeFile(join(legacyBase, "keep.txt"), "existing");
-  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer", "sessions")});
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer")});
   await writeFile(preferred, '{}');
-  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer", "sessions")});
+  assert.deepEqual(resolveTrimmerPaths(root), {configPath: preferred, previewBaseDir: join(root, "session-trimmer")});
   assert.equal(await readFile(join(legacyBase, "keep.txt"), "utf8"), "existing");
   assert.deepEqual(resolveTrimmerPaths(root, {configPath: join(root, "custom.json"), previewBaseDir: join(root, "custom")}), {configPath: join(root, "custom.json"), previewBaseDir: join(root, "custom")});
 });

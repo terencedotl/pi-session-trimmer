@@ -13,7 +13,7 @@ import { defaultConfig, emptyStatistics, measureProjection, readTrimConfig, reco
 
 export function resolveTrimmerPaths(agentDir: string, options: { configPath?: string; previewBaseDir?: string } = {}) {
   const configPath = options.configPath ?? join(agentDir, "session-trimmer.json");
-  const previewBaseDir = resolve(options.previewBaseDir ?? join(dirname(configPath), "session-trimmer", "sessions"));
+  const previewBaseDir = resolve(options.previewBaseDir ?? join(dirname(configPath), "session-trimmer"));
   return { configPath, previewBaseDir };
 }
 

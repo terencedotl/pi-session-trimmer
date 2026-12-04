@@ -47,13 +47,13 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
 
 ### Ordinary mode (default)
 
-Trimmer guides the model to place temporary drafts, build scripts and replaceable previews in `~/.pi/agent/session-trimmer/sessions/<session-id>/`. The model chooses the final output location according to the user's request and project conventions, falling back to Pi's current working directory. Existing project files and inputs remain in place. No schema-2 path tool or manifest is enabled in ordinary mode.
+Trimmer guides the model to place temporary drafts, build scripts and replaceable previews in `~/.pi/agent/session-trimmer/<session-id>/`. The model chooses the final output location according to the user's request and project conventions, falling back to Pi's current working directory. Existing project files and inputs remain in place. No schema-2 path tool or manifest is enabled in ordinary mode.
 
 ```text
 project/
 └── docs/report.md                 # user-facing deliverable
 
-~/.pi/agent/session-trimmer/sessions/<session-id>/
+~/.pi/agent/session-trimmer/<session-id>/
 ├── previews/
 ├── drafts/
 └── scripts/
@@ -89,7 +89,7 @@ The host must allocate a distinct root for every independent session or fork. Wh
 
 ### Configuration and preview grouping
 
-CLI and RPC use `session-trimmer.json`, independently of Pi's settings, agent directory and session history location. SDK hosts may pass `pi => imageContext(pi, { previewBaseDir: "/workspace", sandboxMode: true })`. Explicit SDK `previewBaseDir` and `sandboxMode` override their JSON counterparts; SDK opt-in requires an explicit absolute base. Configured bases are canonicalized, while managed descendants may not be symlink aliases. Reload or restart after changing configuration.
+CLI and RPC read `session-trimmer.json` from the configured Pi agent directory. The workspace base can be configured independently of Pi's settings and session history location. SDK hosts may pass `pi => imageContext(pi, { previewBaseDir: "/workspace", sandboxMode: true })`. Explicit SDK `previewBaseDir` and `sandboxMode` override their JSON counterparts; SDK opt-in requires an explicit absolute base. Configured bases are canonicalized, while managed descendants may not be symlink aliases. Reload or restart after changing configuration.
 
 When image trimming is eligible and `read` is enabled, the system prompt supplies the actual intermediate `previews/` path. Each first-level subdirectory is a separate replaceable preview group. Choose a stable directory for each iterative view before generating its first preview (for example `dashboard-desktop/v1.png` and `dashboard-desktop/v2.png`). Put versions and timestamps in filenames or nested directories, not in first-level directory names. If a tool fixes its output path, copy only disposable previews into their group before reading them. Keep user inputs, references, independent evidence, comparisons, and deliverables outside disposable groups. Trimmer guides the model but does not enforce the layout or infer relationships between unrelated paths. Root-level images, failed or nested reads, unavailable files, escaped or aliased group paths, and unsupported path aliases are not grouped. Files are never moved, overwritten, or deleted.
 

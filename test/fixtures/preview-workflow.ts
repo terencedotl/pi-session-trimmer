@@ -23,7 +23,7 @@ export async function runPreviewWorkflow(extension: Extension | undefined, confi
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "pi-preview-groups-")));
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir);
-  const previewBaseDir = overrideRoot ? join(cwd, "workspace") : join(agentDir, layout === "legacy" ? "image-context-trimmer" : "session-trimmer", "sessions");
+  const previewBaseDir = overrideRoot ? join(cwd, "workspace") : join(agentDir, layout === "legacy" ? "image-context-trimmer" : "session-trimmer", ...(layout === "current" ? [] : ["sessions"]));
   const manager = SessionManager.create(cwd, join(agentDir, "sessions"));
   const root = join(previewBaseDir, manager.getSessionId(), ...(layout === "previous" ? ["workspace", "previews"] : ["previews"]));
   const configPath = join(agentDir, layout === "legacy" ? "image-context-trimmer.json" : "session-trimmer.json");
