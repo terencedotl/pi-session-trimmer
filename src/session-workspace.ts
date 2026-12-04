@@ -3,10 +3,10 @@ import { join, relative, sep } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { writeSnapshot } from "./artifact-manifest.ts";
+import { isValidSessionId } from "./session-id.ts";
 
 export const PATH_TOOL = "trimmer_update_artifact_paths";
 const PATH_ENTRY = "image-context-trimmer-paths";
-const SESSION_ID = /^[a-zA-Z0-9_-]+$/;
 
 export interface ArtifactPaths {
   persistPaths: string[];
@@ -47,7 +47,7 @@ function directory(parent: string, name: string): string {
 }
 
 export function createWorkspace(base: string, sessionId: string, layout: WorkspaceLayout = "sessions"): SessionWorkspace {
-  if (!SESSION_ID.test(sessionId)) throw new Error("Invalid session ID.");
+  if (!isValidSessionId(sessionId)) throw new Error("Invalid session ID.");
   mkdirSync(base, { recursive: true, mode: 0o700 });
   // Resolve the configured base once; all managed paths use its canonical location.
   const canonicalBase = realpathSync(base);

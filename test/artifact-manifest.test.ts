@@ -198,7 +198,7 @@ test("per-session snapshots, branch retention, unsafe files, aborted runs and co
   fork.register({ path: "temp.txt", status: "delete" });
   fork.settle();
   assert.equal((await fork.read()).files[0].status, "delete");
-  const diskManager = SessionManager.create(cwd, join(root, "sessions"));
+  const diskManager = SessionManager.create(cwd, join(root, "sessions"), { id: "task.v1" });
   diskManager.appendMessage({ role: "user", content: "Persist", timestamp: 1 });
   const disk = make(diskManager);
   disk.register({ path: "temp.txt", status: "delete" });

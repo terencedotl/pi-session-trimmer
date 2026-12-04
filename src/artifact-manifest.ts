@@ -4,13 +4,13 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { imageId } from "./image-context.ts";
+import { isValidSessionId } from "./session-id.ts";
 
 export const ARTIFACT_REGISTER_EVENT = "image-context-trimmer:register-artifact";
 export const ARTIFACT_TOOL_DETAILS = "imageContextTrimmerArtifacts";
 const ARTIFACT_ENTRY = "image-context-trimmer-artifact";
 const ARTIFACT_CONFIRM_ENTRY = "image-context-trimmer-artifact-confirmed";
 const SHA256 = /^[a-f0-9]{64}$/;
-const SESSION_ID = /^[a-zA-Z0-9_-]+$/;
 
 export type ArtifactStatus = "delete" | "archive" | "upload";
 export interface ArtifactManifestConfig {
@@ -83,7 +83,7 @@ function parseRegistration(value: unknown): Required<ArtifactRegistration> {
 function parseStored(value: unknown): Registration {
   const registration = parseRegistration(value);
   const data = object(value)!;
-  if (typeof data.registeredSessionId !== "string" || !SESSION_ID.test(data.registeredSessionId) || typeof data.registeredRoot !== "string" || !isAbsolute(data.registeredRoot) || !isId(data.sha256) || typeof data.sizeBytes !== "number" || !Number.isSafeInteger(data.sizeBytes) || data.sizeBytes < 0) throw new Error("Invalid recorded artifact identity.");
+  if (!isValidSessionId(data.registeredSessionId) || typeof data.registeredRoot !== "string" || !isAbsolute(data.registeredRoot) || !isId(data.sha256) || typeof data.sizeBytes !== "number" || !Number.isSafeInteger(data.sizeBytes) || data.sizeBytes < 0) throw new Error("Invalid recorded artifact identity.");
   return { ...registration, sha256: data.sha256, sizeBytes: data.sizeBytes, registeredSessionId: data.registeredSessionId, registeredRoot: data.registeredRoot };
 }
 
@@ -235,7 +235,7 @@ export function trackArtifacts(pi: ExtensionAPI, getConfig: () => ArtifactManife
     if (!config) return;
     try {
       const sessionId = ctx.sessionManager.getSessionId();
-      if (!SESSION_ID.test(sessionId)) throw new Error("Invalid session ID.");
+      if (!isValidSessionId(sessionId)) throw new Error("Invalid session ID.");
       const root = realpathSync(config.root);
       if (!lstatSync(root).isDirectory()) throw new Error("Artifact root must be a directory.");
       mkdirSync(config.directory, { recursive: true, mode: 0o700 });

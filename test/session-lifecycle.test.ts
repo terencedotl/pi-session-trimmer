@@ -227,7 +227,7 @@ for (const layout of ["sessions", "root"] as const) test(`path state survives re
     const settle = () => { fire("turn_end", {message: {role: "assistant", stopReason: "stop"}}); fire("agent_before_settle", {outcome: "completed"}); fire("agent_settled", {aborted: false}); };
     return {workspace, warnings, settle, fire, update: (args: object) => tool.execute("test", args, undefined, undefined, ctx), manifest: async (): Promise<PathManifest> => JSON.parse(await readFile(join(workspace!.directory, "artifacts.json"), "utf8"))};
   };
-  const manager = SessionManager.create(root, join(root, "pi-sessions"));
+  const manager = SessionManager.create(root, join(root, "pi-sessions"), {id: "task.v1"});
   const base = manager.appendMessage({role: "user", content: "Task", timestamp: 1});
   const a = make(manager);
   assert(a.workspace);
@@ -396,6 +396,25 @@ test("configured base supports both layouts and resolves an existing directory a
   assert.equal(nested.root, join(configuredBase, "session-b", "workspace"));
   assert.equal(nested.directory, join(configuredBase, "session-b"));
   assert.equal(nested.previews, join(nested.root, "previews"));
+});
+
+test("Pi session IDs with dots remain distinct and invalid IDs cannot create workspaces", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "trimmer-session-id-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const base = join(root, "managed");
+  for (const id of ["A", "task.v1", "task-v1", "task_v1"]) {
+    assert.equal(SessionManager.inMemory(root, {id}).getSessionId(), id);
+    const workspace = createWorkspace(base, id);
+    assert.equal(workspace.root, join(base, id, "workspace"));
+    assert.equal(workspace.sessionId, id);
+  }
+  assert.equal(createWorkspace(join(root, "direct"), "task.v1", "root").sessionId, "task.v1");
+  const blocked = join(root, "blocked");
+  for (const id of ["", ".", "..", "task/next", "task\\next", ".task", "task.", "-task", "task_", "task\n"]) {
+    assert.throws(() => createWorkspace(blocked, id), /Invalid session ID/);
+    assert.throws(() => createWorkspace(blocked, id, "root"), /Invalid session ID/);
+  }
+  await assert.rejects(lstat(blocked));
 });
 
 test("SDK direct workspace requires an explicit absolute base", () => {
