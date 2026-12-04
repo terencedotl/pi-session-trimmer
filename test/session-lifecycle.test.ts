@@ -13,6 +13,7 @@ import imageContext, { resolveTrimmerPaths } from "../src/index.ts";
 import { PATH_TOOL, createWorkspace, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
 import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTextResults } from "../src/text-context.ts";
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
+import { STATS_ENTRY, type StatsEntryData } from "../src/statistics.ts";
 
 type Step = {name: string; args: object} | ((request: string) => {name: string; args: object});
 async function fixture(t: TestContext, config: object = {}, before?: (pi: ExtensionAPI) => void, after?: (pi: ExtensionAPI) => void, externalEntry?: string, vision = false, factory: typeof imageContext | null = imageContext, layout: "current" | "previous" = "current") {
@@ -75,6 +76,23 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
 }
 
 const paths = (args: object) => ({ name: PATH_TOOL, args });
+
+test("sandbox path settlement and opt-in request diagnostics remain independent", async t => {
+  const f = await fixture(t, { enabled: false, sandboxMode: true, measureRequestBytes: true, display: "summary" });
+  await writeFile(join(f.workspace, "report.txt"), "Final report.");
+  await f.run(paths({ persist: { add: ["report.txt"] }, upload: { add: ["report.txt"] }, confirm: true }));
+  const manifest = await f.manifest();
+  assert.equal(manifest.ready, true);
+  assert.deepEqual(manifest.persistPaths, ["report.txt"]);
+  assert.deepEqual(manifest.uploadPaths, ["report.txt"]);
+  const card = f.manager.getBranch().flatMap(entry => entry.type === "custom" && entry.customType === STATS_ENTRY ? [entry.data as StatsEntryData] : []).at(-1);
+  assert(card);
+  assert.equal(card.stats.runtime.providerRequests, f.bodies.length);
+  assert.equal(card.stats.runtime.payloadBytes, f.bodies.reduce((sum, body) => sum + Buffer.byteLength(body), 0));
+  assert.equal(card.stats.runtime.toolResults, 1);
+  assert.equal(card.stats.runtime.toolErrors, 0);
+  assert.equal(card.stats.omittedImages, 0);
+});
 
 test("Pi SDK: native files, recursive persistence, independent upload, explicit settlement and simulated restoration", async t => {
   const f = await fixture(t, { enabled: false, sandboxMode: true });
@@ -319,11 +337,12 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
   const previous = (await import(previousEntry.href)).default as typeof imageContext;
   const previousVersion: string = JSON.parse(await readFile(new URL("../package.json", previousEntry), "utf8")).version;
   const candidateVersion: string = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
+  const previousLayout = /^(0\.|1\.0\.)/.test(previousVersion) ? "previous" : "current";
   const versions = [1, 2, 3].map(n => `version-${n}-historical-document-evidence `.repeat(400));
   const reference = "independent-document-reference ".repeat(400);
   const trials = [];
-  for (const [name, factory] of [["no-extension", null], [previousVersion, previous], [candidateVersion, imageContext]] as const) {
-    const f = await fixture(t, {trimTextResults: true}, undefined, undefined, undefined, false, factory, name === previousVersion ? "previous" : "current");
+  for (const [arm, name, factory] of [["baseline", "no-extension", null], ["previous", previousVersion, previous], ["candidate", candidateVersion, imageContext]] as const) {
+    const f = await fixture(t, {trimTextResults: true}, undefined, undefined, undefined, false, factory, arm === "previous" ? previousLayout : "current");
     const group = join(f.intermediates, "previews", "document");
     await mkdir(group, {recursive: true});
     for (const [i, text] of versions.entries()) await writeFile(join(group, `version-${i+1}.txt`), text);
@@ -342,7 +361,7 @@ if (process.env.TRIMMER_TEXT_BENCHMARK_PREVIOUS) test("release text benchmark", 
     for (const text of [...versions, reference]) assert(original.includes(text));
     const required = f.bodies.every((body, i) => (i < 2 || body.includes(reference)) && (i === 0 || body.includes(versions[i >= 4 ? 2 : i >= 3 ? 1 : 0])));
     assert(required);
-    trials.push({name, requests: f.bodies.length, jsonBytes: f.bodies.reduce((n, b) => n + Buffer.byteLength(b), 0), finalJsonBytes: Buffer.byteLength(final), requiredEvidenceChecks: true, originals: 4});
+    trials.push({arm, name, requests: f.bodies.length, jsonBytes: f.bodies.reduce((n, b) => n + Buffer.byteLength(b), 0), finalJsonBytes: Buffer.byteLength(final), requiredEvidenceChecks: true, originals: 4});
   }
   const results = {date: new Date().toISOString(), scope: "Fixed native read workflow with three explicitly replaceable full text versions and one separate reference; text-only deterministic HTTP/SSE mock, cache awareness disabled. Text trimming opt-in on versions that support it.", trials};
   console.log(JSON.stringify(results));
