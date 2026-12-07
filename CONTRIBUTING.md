@@ -1,10 +1,10 @@
 # Contributing to pi-session-trimmer
 
-Contributions are welcome. Bug fixes, tests, documentation improvements, and feature proposals are all useful. For larger changes, open an [issue](https://github.com/yoonshilee/pi-session-trimmer/issues) first to discuss the intended behavior.
+Contributions are welcome. Bug fixes, tests, documentation improvements, and feature proposals are all useful. For larger changes, open an [issue](https://github.com/terencedotl/pi-session-trimmer/issues) first to discuss the intended behavior.
 
 ## Set up your development environment
 
-You need Git and Node.js 22.19.0 or later. Fork the [repository](https://github.com/yoonshilee/pi-session-trimmer) on GitHub, then clone your fork. Replace `YOUR-USERNAME` with your GitHub username.
+You need Git and Node.js 22.19.0 or later. Fork the [repository](https://github.com/terencedotl/pi-session-trimmer) on GitHub, then clone your fork. Replace `YOUR-USERNAME` with your GitHub username.
 
 ```sh
 git clone https://github.com/YOUR-USERNAME/pi-session-trimmer.git
