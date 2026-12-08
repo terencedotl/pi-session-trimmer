@@ -152,7 +152,7 @@ export interface PreviewUsage {
   replacedGroups: Set<string>;
 }
 
-export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, readPreviewRoot?: string) {
+export function projectImages(messages: AgentMessage[], recoverable: (id: string) => boolean, identify: (image: ImageContent) => string | undefined = imageId, shouldReplace: (messageIndex: number, blockIndex: number, active: boolean, mandatory: boolean) => boolean = () => true, readPreviewRoot?: string, rotatePreviews = true) {
   let omittedImages = 0;
   let omittedBase64Bytes = 0;
   const result = messages.slice();
@@ -185,8 +185,10 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
       const id = identify(block);
       if (!id) return block;
       const firstActive = active && !includedImages.has(id);
+      // Retirement is always evaluated so preview statistics stay truthful. Rotation decides whether a
+      // retired image loses its visible copy; the request budget keeps its own view of the same predicate.
       const retired = firstActive && isRetired(i, id);
-      if (firstActive && !retired) {
+      if (firstActive && (!retired || !rotatePreviews)) {
         includedImages.add(id);
         return block;
       }
@@ -199,7 +201,7 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
       }
       omittedImages++;
       omittedBase64Bytes += block.data.length;
-      if (retired && group) previewUsage.replacedGroups.add(group);
+      if (retired && rotatePreviews && group) previewUsage.replacedGroups.add(group);
       return { type: "text" as const, text };
     });
     if (observedImages && message.role === "toolResult") {

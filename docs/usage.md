@@ -34,6 +34,7 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
   "artifactPaths": true,
   "sandboxMode": false,
   "trimTextResults": false,
+  "trimPreviewImages": true,
   "maxRequestImages": 0,
   "maxRequestImageBytes": 0,
   "imageOffloadCountQuantum": 5,
@@ -118,6 +119,10 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 `maxRequestImages` and `maxRequestImageBytes` are optional per-request **targets** (`0` disables each). After ordinary lifecycle and cache decisions, the oldest eligible retained images are replaced with recallable references when the request exceeds a target. This can offload older processed tool images even outside declared preview groups, so comparisons may require explicit recall. Current-task user attachments, explicit recalls, failed or pending tool results, the latest batch in each recognized group, and the newest retained image take priority. Unidentifiable or unrecoverable images are never replaced. If protected evidence prevents meeting a target, the request can exceed it and the statistics card reports that outcome.
 
 `imageOffloadCountQuantum` and `imageOffloadByteQuantum` batch additional replacements to reduce frequent prompt-prefix changes. Issued references remain stable across successful requests in the same loaded context unless an image becomes protected; branch, model or session changes reset the policy. For example, set `maxRequestImages` to `20` and `maxRequestImageBytes` to `10485760` (10 MiB of Base64 content). The budget can override cache deferral, so smaller requests do not necessarily cost less. Both targets are off by default.
+
+## Preview rotation
+
+Preview grouping under the workspace's `previews/` directory normally replaces a superseded revision as soon as the same group produces a new one. Set `trimPreviewImages: false` to keep every revision of the current task visible and let the request image targets decide when to reclaim them. Rotation continues to be evaluated, so statistics still report grouping and the request budget still treats a superseded revision as reclaimable; only the replacement itself is deferred. Images from finished tasks still become references on the next request, and `/trimmer rotation on` or `/trimmer rotation off` toggles the setting for the current process. Rotation is on by default, so leave the option unset to keep the previous behavior.
 
 ## Artifact paths
 

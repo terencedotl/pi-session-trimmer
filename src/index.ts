@@ -59,7 +59,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       ids.set(block, id);
       return id;
     };
-    return { full: projectImages(messages, () => true, identify, undefined, readPreviewRoot), identify };
+    return { full: projectImages(messages, () => true, identify, undefined, readPreviewRoot, config.trimPreviewImages), identify };
   };
 
   const forStats = (update: (stats: TrimStatistics) => void) => {
@@ -374,7 +374,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
   });
 
   pi.registerCommand("trimmer", {
-    description: "Context optimization: status, on, off, display summary/off",
+    description: "Context optimization: status, on, off, display summary/off, rotation on/off",
     async handler(args, ctx) {
       const action = args.trim() || "status";
       if (action === "on" || action === "off") {
@@ -384,10 +384,14 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
       } else if (action === "display summary" || action === "display on" || action === "display off") {
         config.display = action === "display off" ? "off" : "summary";
         ctx.ui.notify(`Session Trimmer automatic cards: ${config.display}.`, "info");
+      } else if (action === "rotation on" || action === "rotation off") {
+        config.trimPreviewImages = action === "rotation on";
+        resetCache();
+        ctx.ui.notify(`Preview image rotation: ${config.trimPreviewImages ? "on" : "off"}. The request image budget still applies. Write trimPreviewImages to the config file to persist this.`, "info");
       } else if (action === "status") {
         appendStats("session", session, { bypass: whyBypassed(ctx) });
       } else {
-        ctx.ui.notify("Usage: /trimmer [status|on|off|display summary|display off]", "warning");
+        ctx.ui.notify("Usage: /trimmer [status|on|off|display summary|display off|rotation on|rotation off]", "warning");
       }
     },
   });
