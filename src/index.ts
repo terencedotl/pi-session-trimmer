@@ -386,8 +386,7 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
         ctx.ui.notify(`Session Trimmer automatic cards: ${config.display}.`, "info");
       } else if (action === "rotation on" || action === "rotation off") {
         config.trimPreviewImages = action === "rotation on";
-        resetCache();
-        ctx.ui.notify(`Preview image rotation: ${config.trimPreviewImages ? "on" : "off"}. The request image budget still applies. Write trimPreviewImages to the config file to persist this.`, "info");
+        ctx.ui.notify(`Preview image rotation is ${config.trimPreviewImages ? "on" : "off"} for this session. Set trimPreviewImages in the config file to persist the setting.`, "info");
       } else if (action === "status") {
         appendStats("session", session, { bypass: whyBypassed(ctx) });
       } else {

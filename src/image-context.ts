@@ -185,8 +185,6 @@ export function projectImages(messages: AgentMessage[], recoverable: (id: string
       const id = identify(block);
       if (!id) return block;
       const firstActive = active && !includedImages.has(id);
-      // Retirement is always evaluated so preview statistics stay truthful. Rotation decides whether a
-      // retired image loses its visible copy; the request budget keeps its own view of the same predicate.
       const retired = firstActive && isRetired(i, id);
       if (firstActive && (!retired || !rotatePreviews)) {
         includedImages.add(id);

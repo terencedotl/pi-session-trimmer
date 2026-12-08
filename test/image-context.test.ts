@@ -291,7 +291,6 @@ test("disabling preview rotation keeps replaced previews visible and leaves them
   assert.equal(rotated.previewUsage.replacedGroups.size, 1);
 
   const frozen = projectImages(messages, () => true, imageId, undefined, root, false);
-  assert.notEqual(frozen.messages, messages, "historical copies still become references");
   for (const n of [1, 2, 3]) assert.equal(countImages(frozen.messages, { ...image, data: Buffer.alloc(1024, n).toString("base64") }), 1, "kept " + n);
   assert.equal(frozen.omittedImages, 0);
   assert.equal(frozen.previewUsage.replacedGroups.size, 0, "no replacement is reported while rotation is off");

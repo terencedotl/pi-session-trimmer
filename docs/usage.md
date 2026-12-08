@@ -122,7 +122,9 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 
 ## Preview rotation
 
-Preview grouping under the workspace's `previews/` directory normally replaces a superseded revision as soon as the same group produces a new one. Set `trimPreviewImages: false` to keep every revision of the current task visible and let the request image targets decide when to reclaim them. Rotation continues to be evaluated, so statistics still report grouping and the request budget still treats a superseded revision as reclaimable; only the replacement itself is deferred. Images from finished tasks still become references on the next request, and `/trimmer rotation on` or `/trimmer rotation off` toggles the setting for the current process. Rotation is on by default, so leave the option unset to keep the previous behavior.
+Preview rotation is on by default. When a group produces a new revision, earlier revisions become eligible for replacement under the usual cache policy. Set `trimPreviewImages: false` to retain superseded previews from the current task until an enabled request image target replaces them. Grouping statistics still count these previews, and ordinary deduplication and completed-task trimming still apply.
+
+Use `/trimmer rotation on` or `/trimmer rotation off` to override the setting for the current session. Starting, resuming, forking, or reloading a session reads the configuration again. Set `trimPreviewImages` in the config file to make the preference persistent.
 
 ## Artifact paths
 
