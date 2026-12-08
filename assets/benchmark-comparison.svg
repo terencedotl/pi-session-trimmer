@@ -1,87 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="625" viewBox="0 0 1040 625" role="img" aria-labelledby="title desc">
-<title id="title">Session Trimmer 1.1.0 versus 1.0.2 and no extension</title>
-<desc id="desc">Pi 1.6.0 local mock: default preview and opt-in text workflows. Ordinary mode preserves image trimming and reduces serialized request overhead. Warm cache is simulated.</desc>
-<rect width="1040" height="625" rx="16" fill="#f8fafc"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="570" viewBox="0 0 1040 570" role="img" aria-labelledby="title desc">
+<title id="title">Session Trimmer 1.2.0 benchmark</title>
+<desc id="desc">Matched local mock workflows comparing no extension, 1.1.0 and 1.2.0 across cold images, simulated warm images and opt-in text trimming.</desc>
+<rect width="1040" height="570" rx="16" fill="#f8fafc"/>
 <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" fill="#172b43">
-<text x="32" y="42" font-size="25" font-weight="700" fill="#172b43" text-anchor="start">Session Trimmer · 1.1.0</text>
-<text x="32" y="68" font-size="14" font-weight="400" fill="#536579" text-anchor="start">2026-12-04 · macOS · Pi 1.6.0 · Local mock HTTP/SSE</text>
-<rect x="32" y="88" width="13" height="11" rx="3" fill="#94a3b8"/>
-<text x="52" y="98" font-size="13" font-weight="600" fill="#536579" text-anchor="start">No extension</text>
-<rect x="224" y="88" width="13" height="11" rx="3" fill="#b8793f"/>
-<text x="244" y="98" font-size="13" font-weight="600" fill="#536579" text-anchor="start">1.0.2</text>
-<rect x="365" y="88" width="13" height="11" rx="3" fill="#138478"/>
-<text x="385" y="98" font-size="13" font-weight="600" fill="#536579" text-anchor="start">1.1.0</text>
-<text x="1008" y="98" font-size="13" font-weight="600" fill="#536579" text-anchor="end">All required evidence checks passed</text>
-<path d="M32 116H1008" stroke="#dbe3ec"/>
-<text x="32" y="140" font-size="11" font-weight="700" fill="#536579" text-anchor="start">CACHE / METRIC</text>
-<text x="668" y="140" font-size="11" font-weight="700" fill="#536579" text-anchor="end">NO EXTENSION</text>
-<text x="825" y="140" font-size="11" font-weight="700" fill="#536579" text-anchor="end">1.0.2</text>
-<text x="1008" y="140" font-size="11" font-weight="700" fill="#536579" text-anchor="end">1.1.0</text>
-<text x="32" y="177" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Cold · Base64</text>
-<rect x="275" y="157" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="177" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">6,473,364</text>
-<rect x="275" y="167" width="200.48" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="177" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">5,384,916</text>
-<rect x="275" y="177" width="200.48" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="177" font-size="14" font-weight="700" fill="#138478" text-anchor="end">5,384,916</text>
-<path d="M32 194H1008" stroke="#dbe3ec"/>
-<text x="32" y="222" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Cold · JSON</text>
-<rect x="275" y="202" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="222" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">6,614,450</text>
-<rect x="275" y="212" width="203.18" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="222" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">5,576,368</text>
-<rect x="275" y="222" width="202.40" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="222" font-size="14" font-weight="700" fill="#138478" text-anchor="end">5,554,919</text>
-<path d="M32 239H1008" stroke="#dbe3ec"/>
-<text x="32" y="267" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Cold · Image blocks</text>
-<rect x="275" y="247" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="267" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">85</text>
-<rect x="275" y="257" width="201.31" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="267" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">71</text>
-<rect x="275" y="267" width="201.31" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="267" font-size="14" font-weight="700" fill="#138478" text-anchor="end">71</text>
-<path d="M32 284H1008" stroke="#dbe3ec"/>
-<text x="32" y="312" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Warm · Base64</text>
-<rect x="275" y="292" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="312" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">6,473,364</text>
-<rect x="275" y="302" width="241.00" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="312" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">6,473,364</text>
-<rect x="275" y="312" width="241.00" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="312" font-size="14" font-weight="700" fill="#138478" text-anchor="end">6,473,364</text>
-<path d="M32 329H1008" stroke="#dbe3ec"/>
-<text x="32" y="357" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Warm · JSON</text>
-<rect x="275" y="337" width="239.16" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="357" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">6,614,450</text>
-<rect x="275" y="347" width="241.00" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="357" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">6,665,284</text>
-<rect x="275" y="357" width="240.22" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="357" font-size="14" font-weight="700" fill="#138478" text-anchor="end">6,643,835</text>
-<path d="M32 374H1008" stroke="#dbe3ec"/>
-<text x="32" y="402" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Warm · Image blocks</text>
-<rect x="275" y="382" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="402" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">85</text>
-<rect x="275" y="392" width="241.00" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="402" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">85</text>
-<rect x="275" y="402" width="241.00" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="402" font-size="14" font-weight="700" fill="#138478" text-anchor="end">85</text>
-<path d="M32 419H1008" stroke="#dbe3ec"/>
-<text x="32" y="447" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Text opt-in · JSON</text>
-<rect x="275" y="427" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="447" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">177,891</text>
-<rect x="275" y="437" width="199.60" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="447" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">147,332</text>
-<rect x="275" y="447" width="190.52" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="447" font-size="14" font-weight="700" fill="#138478" text-anchor="end">140,632</text>
-<path d="M32 464H1008" stroke="#dbe3ec"/>
-<text x="32" y="492" font-size="14" font-weight="600" fill="#172b43" text-anchor="start">Text opt-in · Final JSON</text>
-<rect x="275" y="472" width="241.00" height="8" rx="2" fill="#94a3b8"/>
-<text x="668" y="492" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">66,225</text>
-<rect x="275" y="482" width="140.24" height="8" rx="2" fill="#b8793f"/>
-<text x="825" y="492" font-size="14" font-weight="400" fill="#172b43" text-anchor="end">38,538</text>
-<rect x="275" y="492" width="135.23" height="8" rx="2" fill="#138478"/>
-<text x="1008" y="492" font-size="14" font-weight="700" fill="#138478" text-anchor="end">37,160</text>
-<path d="M32 509H1008" stroke="#dbe3ec"/>
-<text x="32" y="548" font-size="17" font-weight="700" fill="#138478" text-anchor="start">Image Base64 unchanged; ordinary mode reduces request overhead</text>
-<text x="32" y="573" font-size="15" font-weight="700" fill="#138478" text-anchor="start">Cold image Base64 −16.81% · opt-in text JSON −20.94% vs no extension</text>
-<text x="32" y="600" font-size="13" font-weight="400" fill="#536579" text-anchor="start">Image: 15 requests, 71/71 checks. Text: 5 requests, four originals retained.</text>
-</g></svg>
+<text x="32" y="43" font-size="25" font-weight="700">Session Trimmer 1.2.0</text>
+<text x="32" y="69" font-size="14" fill="#536579">2026-12-08 · macOS arm64 · Pi 1.6.0 · Local mock HTTP/SSE</text>
+<rect x="544" y="103" width="12" height="10" rx="2" fill="#94a3b8"/>
+<text x="655" y="112" text-anchor="end" font-size="14" font-weight="700">No extension</text>
+<rect x="719" y="103" width="12" height="10" rx="2" fill="#b8793f"/>
+<text x="830" y="112" text-anchor="end" font-size="14" font-weight="700">1.1.0</text>
+<rect x="897" y="103" width="12" height="10" rx="2" fill="#138478"/>
+<text x="1008" y="112" text-anchor="end" font-size="14" font-weight="700">1.2.0</text>
+<text x="32" y="112" font-size="14" font-weight="700">Cache condition and metric</text>
+<path d="M32 127H1008" stroke="#dbe3ec"/>
+<text x="32" y="153" font-size="14" font-weight="600">Cold · image Base64 bytes</text>
+<rect x="283" y="136" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="153" text-anchor="end" font-size="14" font-weight="400">306,544</text>
+<rect x="283" y="144" width="177.01" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="153" text-anchor="end" font-size="14" font-weight="400">255,944</text>
+<rect x="283" y="152" width="177.01" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="153" text-anchor="end" font-size="14" font-weight="700">255,944</text>
+<path d="M32 170H1008" stroke="#dbe3ec"/>
+<text x="32" y="196" font-size="14" font-weight="600">Cold · JSON bytes</text>
+<rect x="283" y="179" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="196" text-anchor="end" font-size="14" font-weight="400">446,910</text>
+<rect x="283" y="187" width="201.71" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="196" text-anchor="end" font-size="14" font-weight="400">425,227</text>
+<rect x="283" y="195" width="201.71" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="196" text-anchor="end" font-size="14" font-weight="700">425,227</text>
+<path d="M32 213H1008" stroke="#dbe3ec"/>
+<text x="32" y="239" font-size="14" font-weight="600">Cold · image blocks</text>
+<rect x="283" y="222" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="239" text-anchor="end" font-size="14" font-weight="400">85</text>
+<rect x="283" y="230" width="177.08" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="239" text-anchor="end" font-size="14" font-weight="400">71</text>
+<rect x="283" y="238" width="177.08" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="239" text-anchor="end" font-size="14" font-weight="700">71</text>
+<path d="M32 256H1008" stroke="#dbe3ec"/>
+<text x="32" y="282" font-size="14" font-weight="600">Simulated warm · image Base64 bytes</text>
+<rect x="283" y="265" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="282" text-anchor="end" font-size="14" font-weight="400">306,544</text>
+<rect x="283" y="273" width="212.00" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="282" text-anchor="end" font-size="14" font-weight="400">306,544</text>
+<rect x="283" y="281" width="212.00" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="282" text-anchor="end" font-size="14" font-weight="700">306,544</text>
+<path d="M32 299H1008" stroke="#dbe3ec"/>
+<text x="32" y="325" font-size="14" font-weight="600">Simulated warm · JSON bytes</text>
+<rect x="283" y="308" width="198.92" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="325" text-anchor="end" font-size="14" font-weight="400">446,910</text>
+<rect x="283" y="316" width="212.00" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="325" text-anchor="end" font-size="14" font-weight="400">476,295</text>
+<rect x="283" y="324" width="212.00" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="325" text-anchor="end" font-size="14" font-weight="700">476,295</text>
+<path d="M32 342H1008" stroke="#dbe3ec"/>
+<text x="32" y="368" font-size="14" font-weight="600">Simulated warm · image blocks</text>
+<rect x="283" y="351" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="368" text-anchor="end" font-size="14" font-weight="400">85</text>
+<rect x="283" y="359" width="212.00" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="368" text-anchor="end" font-size="14" font-weight="400">85</text>
+<rect x="283" y="367" width="212.00" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="368" text-anchor="end" font-size="14" font-weight="700">85</text>
+<path d="M32 385H1008" stroke="#dbe3ec"/>
+<text x="32" y="411" font-size="14" font-weight="600">Text opt-in · JSON bytes</text>
+<rect x="283" y="394" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="411" text-anchor="end" font-size="14" font-weight="400">177,651</text>
+<rect x="283" y="402" width="167.54" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="411" text-anchor="end" font-size="14" font-weight="400">140,392</text>
+<rect x="283" y="410" width="167.54" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="411" text-anchor="end" font-size="14" font-weight="700">140,392</text>
+<path d="M32 428H1008" stroke="#dbe3ec"/>
+<text x="32" y="454" font-size="14" font-weight="600">Text opt-in · final JSON bytes</text>
+<rect x="283" y="437" width="212.00" height="6" rx="2" fill="#94a3b8"/>
+<text x="655" y="454" text-anchor="end" font-size="14" font-weight="400">66,177</text>
+<rect x="283" y="445" width="118.89" height="6" rx="2" fill="#b8793f"/>
+<text x="830" y="454" text-anchor="end" font-size="14" font-weight="400">37,112</text>
+<rect x="283" y="453" width="118.89" height="6" rx="2" fill="#138478"/>
+<text x="1008" y="454" text-anchor="end" font-size="14" font-weight="700">37,112</text>
+<path d="M32 471H1008" stroke="#dbe3ec"/>
+<text x="32" y="505" font-size="17" font-weight="700" fill="#0f766e">1.2.0 matches 1.1.0 across both workflows</text>
+<text x="32" y="530" font-size="14" fill="#536579">Cold image Base64 fell 16.51% and opt-in text JSON fell 20.97% versus no extension.</text>
+<text x="32" y="551" font-size="14" fill="#536579">All required evidence checks passed.</text>
+</g>
+</svg>

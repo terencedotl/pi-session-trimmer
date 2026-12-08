@@ -101,7 +101,7 @@ Direct-image tools can explicitly opt into disposable preview grouping by includ
 
 ## Upgrading
 
-Version 1.1.0 uses `sandboxMode` instead of `workspacePerSession`. For sandbox integration, set it explicitly with the absolute sandbox root, and read `.trimmer/artifacts.json`. Ordinary sessions use the simplified intermediate directory and no schema-2 manifest. Existing files and manifests are not migrated or imported into the new layout; preserve any files you need before switching. Only `session-trimmer.json` is discovered automatically.
+Since 1.1.0, sandbox integration uses `sandboxMode` and rejects the legacy `workspacePerSession` setting. Set `sandboxMode` explicitly with the absolute sandbox root and read `.trimmer/artifacts.json`. Ordinary sessions use the per-session intermediate directory. Preserve any files you need before switching because existing layouts and manifests require manual migration. The extension discovers `session-trimmer.json` automatically.
 
 If you still have the former npm package installed, remove it before installing this package to avoid duplicate context handlers and tool names:
 
@@ -169,6 +169,7 @@ Pi 1.6.0 applies ordinary context handlers before context-with-system handlers, 
 |---|---|
 | `/trimmer status` | Show cumulative statistics since load (projections, provider observations and runtime diagnostics). |
 | `/trimmer on` / `off` | Enable/disable context trimming; artifact paths remain independent. |
+| `/trimmer rotation on` / `rotation off` | Override preview rotation for the loaded session. |
 | `/trimmer display summary` / `display off` | Enable/disable automatic task cards. |
 
 Task cards and `/trimmer status` also show grouped and ungrouped tool images, and the number of distinct preview groups with actual replacements out of the recognized groups. Each successful active-task image tool result is counted once when observed in an issued eligible Trimmer projection; user attachments, recalls and failed results are excluded. Ungrouped images can be legitimate independent evidence, not necessarily missed optimization. A group counts as replaced only when the selected preview lifecycle projection actually replaces an earlier image within that group; cache-deferred candidates, ordinary duplicate or completed-task replacements, and request-budget-only replacements do not count. Group and tool-result identities are held in memory, and only aggregate counts are stored in cards.

@@ -2,50 +2,43 @@
 
 [Back to README](../README.md)
 
-`npm run check` passes type checking and all 106 unit and Pi 1.6.0 SDK integration tests on macOS. Ten additional sandbox co-loading checks with five published context-management extensions passed. Offline CLI RPC startup checks on Pi 1.6.0 and 1.7.0 verified both layouts, dotted session IDs, and independent history paths. The tests cover ordinary intermediate placement and final output guidance, sandbox root-relative path intents, metadata protection, session restoration, fork isolation, conflicting manifest ownership, configuration validation, SDK precedence, and preview replacement.
+The 1.2.0 release passed TypeScript checking and 117 tests on macOS arm64. The tests include Pi SDK request payloads, image recall, preview rotation, request budgets, diagnostics, text trimming, and sandbox path management.
 
-## Default-configuration image previews
+## Default image preview workflow
 
-2026-12-04 · macOS · Pi 1.6.0 · Node.js 24.19.0 · deterministic local mock model · stateless OpenAI-compatible HTTP/SSE. Each arm runs the same 15 requests using native Bash/read and custom preview tools with the same 11 distinct frozen Chromium-rendered PNGs used in the preceding release comparison. The preceding GitHub release is loaded from the v1.0.2 tag (commit `cc632d1`). Both plugin versions use defaults apart from disabling statistics display. All six trials retain all 11 original images and pass **71/71 required-image presence checks** in serialized requests.
+On 2026-12-08, each arm ran the same 15 requests through Pi 1.6.0 on Node.js 24.23.0 with a deterministic local OpenAI-compatible HTTP/SSE mock. The workflow used native Bash and read tools, a custom tool that declares preview groups, and the 11 PNGs in `test/fixtures/preview-images/`. The previous release was loaded from the `v1.1.0` tag (`00d7c7b`). Both extension versions used ordinary mode and default settings with summary cards enabled. All six trials retained all 11 originals in session history and passed **71/71 required-image presence checks** in serialized requests.
 
-![1.1.0 comparison](../assets/benchmark-comparison.svg)
+![1.2.0 benchmark comparing no extension, 1.1.0 and 1.2.0](../assets/benchmark-comparison.svg)
 
-| Cache condition | Metric | No extension | 1.0.2 | 1.1.0 |
+| Cache condition | Metric | No extension | 1.1.0 | 1.2.0 |
 |---|---|---:|---:|---:|
-| Cold | Cumulative Base64 bytes | 6,473,364 | 5,384,916 | 5,384,916 |
-| Cold | Serialized request bytes | 6,614,450 | 5,576,368 | 5,554,919 |
+| Cold | Cumulative Base64 bytes | 306,544 | 255,944 | 255,944 |
+| Cold | Serialized request JSON bytes | 446,910 | 425,227 | 425,227 |
 | Cold | Image blocks | 85 | 71 | 71 |
-| Simulated warm | Cumulative Base64 bytes | 6,473,364 | 6,473,364 | 6,473,364 |
-| Simulated warm | Serialized request bytes | 6,614,450 | 6,665,284 | 6,643,835 |
+| Simulated warm | Cumulative Base64 bytes | 306,544 | 306,544 | 306,544 |
+| Simulated warm | Serialized request JSON bytes | 446,910 | 476,295 | 476,295 |
 | Simulated warm | Image blocks | 85 | 85 | 85 |
 
-Cold-cache image Base64 is **16.81% lower** than no extension. Image Base64 and block counts match 1.0.2 under both cache conditions. Serialized JSON decreases by 21,449 bytes in both conditions, reflecting the ordinary-mode prompt and tool changes and shorter paths. Sandbox mode is not activated in this default-configuration benchmark.
+Both release versions matched in each cache condition. Cold-cache image Base64 was **16.51% lower** than with no extension. In the simulated warm condition the cache policy retained more images, and the extension added 29,385 serialized JSON bytes relative to no extension.
+
+A separate 1.2.0 cold run with `measureRequestBytes: true` measured all 15 payloads and matched the mock server's 425,227 cumulative JSON bytes. In the same workflow with `trimPreviewImages: false` and `cacheAware: false`, the final request carried 11 images with no image target and 10 with `maxRequestImages: 10` and `imageOffloadCountQuantum: 1`. Each run passed all required-image checks.
 
 ## Opt-in text-result trimming
 
-2026-12-04 · same macOS environment, Pi SDK and local HTTP/SSE mock, text-only model. A separate five-request workflow reads three successive full versions in one explicitly replaceable group and an independent reference. Cache awareness is disabled; text-result trimming is enabled in both plugin versions. All arms preserve all four originals in session history and all required current/independent evidence in serialized requests. Both plugin versions replace older versions with exact recall references.
+The same environment ran five requests per arm with a text-only model. The native read tool returned three successive full-text versions in one replaceable group and an independent reference. Both extension versions used `trimTextResults: true` and `cacheAware: false`. All arms retained all four originals in session history and passed the required text checks. Both extension versions replaced superseded versions with exact recall references.
 
-| Metric | No extension | 1.0.2 | 1.1.0 |
+| Metric | No extension | 1.1.0 | 1.2.0 |
 |---|---:|---:|---:|
-| Cumulative serialized JSON bytes | 177,891 | 147,332 | 140,632 |
-| Final request JSON bytes | 66,225 | 38,538 | 37,160 |
+| Cumulative serialized JSON bytes | 177,651 | 140,392 | 140,392 |
+| Final request JSON bytes | 66,177 | 37,112 | 37,112 |
 
-Cumulative JSON is **20.94% lower** than no extension and **4.55% lower** than 1.0.2 in this opt-in cold-cache workflow. The ordinary mode no longer includes the sandbox path tool or its instructions. Text trimming is off by default; warm-cache decisions and real-model task quality may differ.
+Cumulative JSON was **20.97% lower** than with no extension and matched 1.1.0. Text trimming defaults to off.
 
-## Real-model file placement
+## Reproduction and scope
 
-2026-12-04 · Pi 1.7.0 SDK · DeepSeek Flash via the configured OpenAI-compatible API · three independent synthetic projects with a pre-existing documentation directory. The same user task requested a temporary calculation script and draft, followed by a final Markdown report. No output or intermediate directory was specified in the task.
+Run `npm ci --ignore-scripts` from the source checkout and extract the preceding release's `src/` and `package.json` into a temporary directory. Give that directory access to the same `node_modules` for a matched SDK version.
 
-| Mode | Observed intermediate location | Final report | Requests |
-| --- | --- | --- | ---: |
-| No extension | Project tmp/ | Project docs/quality-report.md | 9 |
-| Ordinary | Agent session-trimmer/<session-id>/ | Project docs/quality-report.md | 6 |
-| Sandbox | Project .trimmer/ | Project docs/quality-report.md | 8 |
+- In `test/fixtures/preview-workflow.ts`, use `previewFixtures()` and run `runPreviewWorkflow(extension, { display: "summary" }, images, cache, false, false, Boolean(extension))` for each extension entry and with `undefined` for the no-extension arm. Run both `"cold"` and `"warm"` cache modes.
+- Set `TRIMMER_TEXT_BENCHMARK_PREVIOUS` to the extracted release's `src/index.ts` and run `node --test --test-name-pattern='release text benchmark' test/session-lifecycle.test.ts`. Set `TRIMMER_TEXT_BENCHMARK_OUTPUT` to write the text results to JSON.
 
-All 23 provider requests returned HTTP 200; each final report correctly reported three items and ten points. The sandbox run confirmed the script and report for persistence and the report for upload; ordinary mode exposed no path-management tool. Existing input files were unchanged. This is one real-model observation per mode, not a general estimate of model behavior, request savings, or billing.
-
-## Scope and reproduction
-
-The fixed preview workflow is in `test/fixtures/preview-workflow.ts`. The optional text benchmark uses `TRIMMER_TEXT_BENCHMARK_PREVIOUS` (path to the extracted preceding extension entry) and `TRIMMER_TEXT_BENCHMARK_OUTPUT` with `node --test --test-name-pattern='release text benchmark' test/session-lifecycle.test.ts`. Path-management tests use local fixtures and mock HTTP/SSE requests. See [workspace configuration](usage.md#session-workspace).
-
-The reported byte counts are measured within the matched macOS runs, not compared across host environments: absolute serialized JSON sizes include environment-dependent path lengths. The controlled mock comparisons do not measure real-model adherence, actual sandbox snapshot or network savings, provider caching, billing, or Windows-specific short-name behavior. Historical benchmark evidence is retained.
+Serialized JSON sizes include environment-dependent paths. The mock measures request payload content and required evidence retention. Provider caching, network transfer, billing, and real-model task performance are outside its scope. The earlier file-placement and larger-image experiments are available in the [1.1.0 benchmark record](https://github.com/terencedotl/pi-session-trimmer/blob/v1.1.0/docs/benchmarks.md).
