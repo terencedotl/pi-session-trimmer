@@ -13,6 +13,7 @@ import imageContext from "../src/index.ts";
 import { previewFixtures } from "./fixtures/preview-workflow.ts";
 import { imageId, PREVIEW_GROUP_DETAIL, RECALL_TOOL } from "../src/image-context.ts";
 import { defaultConfig, measureProviderPayload, readTrimConfig, renderStatistics, STATS_ENTRY, type StatsEntryData, type TrimConfig } from "../src/statistics.ts";
+import { TEXT_GROUP_DETAIL } from "../src/text-context.ts";
 
 const fixture = await readFile(new URL("./fixture.png", import.meta.url));
 const image: ImageContent = { type: "image", mimeType: "image/png", data: fixture.toString("base64") };
@@ -94,7 +95,13 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
         let next = 0;
         pi.registerTool({ name: "preview", label: "Preview", description: "Return the next preview image.", parameters: Type.Object({}), async execute() { const preview = options.previews?.[next++]; assert(preview); return { content: [preview], details: options.declaredPreviews ? { [PREVIEW_GROUP_DETAIL]: "view" } : {} }; } });
       }] : []),
-      ...(options.warm ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({ name: "long_result", label: "Long result", description: "Return a text result.", parameters: Type.Object({}), async execute() { return { content: [{ type: "text", text: "warm cache evidence ".repeat(2000) }], details: {} }; } })] : []),
+      ...(options.warm ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({
+        name: "long_result", label: "Long result", description: "Return a text result.", parameters: Type.Object({}),
+        async execute() {
+          return { content: [{ type: "text", text: "warm cache evidence ".repeat(2000) }],
+            details: config?.trimTextResults ? { [TEXT_GROUP_DETAIL]: "fixture" } : {} };
+        },
+      })] : []),
       ...(options.tailImage ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => pi.registerTool({ name: "tail_result", label: "Tail image", description: "Return a second image.", parameters: Type.Object({}), async execute() { return { content: [tailImage], details: {} }; } })] : []), pi => imageContext(pi, { configPath })] });
   await loader.reload();
   assert.deepEqual(loader.getExtensions().errors, []);
@@ -292,6 +299,20 @@ test("disabled trimming emits an explanatory card only when images are relevant"
   assert.equal(entries()[2].data.stats.omittedImages, 1);
 });
 
+test("rotation commands preserve warm-cache deferral for text results", async t => {
+  const { session, bodies, simulatedUsage } = await setup(t, { trimTextResults: true }, false, { warm: true, warmAgainAt: 3 });
+  const textResults = (body: string) => JSON.parse(body).messages.filter((message: { role: string; content: unknown }) =>
+    message.role === "tool" && JSON.stringify(message.content).includes("warm cache evidence")).length;
+  await session.prompt("Collect the first result");
+  await session.prompt("Collect another result in the same group");
+  assert(simulatedUsage.at(-1)!.cached > 0);
+  assert.equal(textResults(bodies.at(-1)!), 2);
+
+  await session.prompt("/trimmer rotation off");
+  await session.prompt("Continue with both results");
+  assert.equal(textResults(bodies.at(-1)!), 2, "the image setting must preserve text deferral");
+});
+
 
 test("configuration validates display mode and enable flag", async t => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-image-stats-config-"));
@@ -321,6 +342,10 @@ test("configuration validates display mode and enable flag", async t => {
   assert.deepEqual(readTrimConfig(file), { ...defaultConfig, enabled: false });
   await writeFile(file, '{"enabled":"false"}');
   assert.throws(() => readTrimConfig(file), /enabled must be a boolean/);
+  await writeFile(file, '{"trimPreviewImages":false}');
+  assert.deepEqual(readTrimConfig(file), { ...defaultConfig, trimPreviewImages: false });
+  await writeFile(file, '{"trimPreviewImages":"false"}');
+  assert.throws(() => readTrimConfig(file), /trimPreviewImages must be a boolean/);
   await writeFile(file, '{"display":"live"}');
   assert.throws(() => readTrimConfig(file), /display must be summary or off/);
   await writeFile(file, '{"measureRequestBytes":true}');

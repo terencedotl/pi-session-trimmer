@@ -281,6 +281,31 @@ test("native read directories and explicit third-party preview groups isolate re
   assert.equal(countImages(projectImages(recalled, () => true, imageId, undefined, "/workspace").messages, imageFor(1)), 1);
 });
 
+test("disabling preview rotation keeps replaced previews visible and leaves them unprotected", () => {
+  const root = "/workspace/previews", view = `${root}/dashboard`;
+  const capture = (n: number) => ({ ...result({ ...image, data: Buffer.alloc(1024, n).toString("base64") }, "preview-" + n, "preview"), details: { [PREVIEW_GROUP_DETAIL]: view } });
+  const messages = [user("Render it"), ...[1, 2, 3].flatMap(n => [assistant("toolUse"), capture(n)])];
+  const rotated = projectImages(messages, () => true, imageId, undefined, root);
+  assert.equal(countImages(rotated.messages, { ...image, data: Buffer.alloc(1024, 1).toString("base64") }), 0, "rotation replaces the first preview");
+  assert.equal(rotated.omittedImages, 2);
+  assert.equal(rotated.previewUsage.replacedGroups.size, 1);
+
+  const frozen = projectImages(messages, () => true, imageId, undefined, root, false);
+  for (const n of [1, 2, 3]) assert.equal(countImages(frozen.messages, { ...image, data: Buffer.alloc(1024, n).toString("base64") }), 1, "kept " + n);
+  assert.equal(frozen.omittedImages, 0);
+  assert.equal(frozen.previewUsage.replacedGroups.size, 0, "no replacement is reported while rotation is off");
+  assert.equal(frozen.previewUsage.results.length, 3, "preview usage is still observed");
+});
+
+test("disabling preview rotation still collapses images from completed tasks", () => {
+  const root = "/workspace/previews", view = `${root}/dashboard`;
+  const capture = (n: number) => ({ ...result({ ...image, data: Buffer.alloc(1024, n).toString("base64") }, "preview-" + n, "preview"), details: { [PREVIEW_GROUP_DETAIL]: view } });
+  const messages = [user("Render it"), assistant("toolUse"), capture(1), assistant("toolUse"), capture(2), assistant(), user("Next")];
+  const frozen = projectImages(messages, () => true, imageId, undefined, root, false);
+  assert.equal(countImages(frozen.messages, { ...image, data: Buffer.alloc(1024, 1).toString("base64") }), 0, "finished-task evidence becomes a reference");
+  assert.equal(countImages(frozen.messages, { ...image, data: Buffer.alloc(1024, 2).toString("base64") }), 0);
+});
+
 test("preview usage distinguishes reused, split, and ungrouped directories without counting repeated requests", () => {
   const root = "/workspace/previews", view = `${root}/dashboard`;
   for (const [dirs, expected] of [

@@ -9,6 +9,8 @@ import { test, type TestContext } from "node:test";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, type Model } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { imageId, PREVIEW_GROUP_DETAIL } from "../src/image-context.ts";
 import imageContext, { resolveTrimmerPaths } from "../src/index.ts";
 import { PATH_TOOL, createWorkspace, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
 import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTextResults } from "../src/text-context.ts";
@@ -76,6 +78,44 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
 }
 
 const paths = (args: object) => ({ name: PATH_TOOL, args });
+
+test("rotation commands preserve issued image-budget references and reset on reload", async t => {
+  const captures = (await previewFixtures()).slice(0, 4);
+  const f = await fixture(t, { trimPreviewImages: false, maxRequestImages: 3, imageOffloadCountQuantum: 2 }, pi => {
+    pi.registerTool({
+      name: "capture_preview", label: "Capture preview", description: "Return a fixture image or finish the capture sequence.",
+      parameters: Type.Object({ index: Type.Integer() }),
+      async execute(_id, { index }) {
+        const image = captures[index];
+        return {
+          content: image ? [image] : [{ type: "text", text: "Capture sequence complete." }],
+          details: index < 2 ? { [PREVIEW_GROUP_DETAIL]: "dashboard" } : {},
+        };
+      },
+    });
+  }, pi => {
+    pi.on("turn_end", async ({ turnIndex }): Promise<void> => {
+      if (turnIndex === 4) await f.session.prompt("/trimmer rotation on");
+    });
+  }, undefined, true);
+
+  const final = await f.run(...Array.from({ length: 5 }, (_, index) => ({ name: "capture_preview", args: { index } })));
+  const budgeted = f.bodies[4];
+  const visible = (body: string) => captures.flatMap((image, index) => body.includes(image.data) ? [index] : []);
+  assert.deepEqual(visible(budgeted), [1, 3]);
+  assert(budgeted.includes(imageId(captures[2])), "the budget issued a reference to the third image");
+  assert.deepEqual(visible(final), [1, 3], "enabling rotation preserves the previously issued budget reference");
+  assert(final.includes(imageId(captures[2])));
+
+  const rotationStatus = async () => {
+    await f.session.prompt("/trimmer status");
+    return f.manager.getBranch().flatMap(entry => entry.type === "custom" && entry.customType === STATS_ENTRY
+      ? [(entry.data as StatsEntryData).config.trimPreviewImages] : []).at(-1);
+  };
+  assert.equal(await rotationStatus(), true);
+  await f.session.reload();
+  assert.equal(await rotationStatus(), false, "reload restores the config file setting");
+});
 
 test("sandbox path settlement and opt-in request diagnostics remain independent", async t => {
   const f = await fixture(t, { enabled: false, sandboxMode: true, measureRequestBytes: true, display: "summary" });

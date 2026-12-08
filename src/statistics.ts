@@ -9,8 +9,8 @@ import type { PreviewUsage } from "./image-context.ts";
 
 export const STATS_ENTRY = "image-context-trimmer-statistics";
 export type DisplayMode = "summary" | "off";
-export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; measureRequestBytes: boolean; compactionGuard: boolean; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig; artifactPaths: boolean; trimTextResults: boolean; workspaceBaseDir?: string; sandboxMode: boolean }
-export const defaultConfig: TrimConfig = { enabled: true, display: "summary", measureRequestBytes: false, ...defaultCachePolicy, compactionGuard: false, artifactPaths: true, trimTextResults: false, sandboxMode: false, maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
+export interface TrimConfig extends CachePolicy { enabled: boolean; display: DisplayMode; measureRequestBytes: boolean; compactionGuard: boolean; maxRequestImages: number; maxRequestImageBytes: number; imageOffloadCountQuantum: number; imageOffloadByteQuantum: number; artifactManifest?: ArtifactManifestConfig; artifactPaths: boolean; trimTextResults: boolean; trimPreviewImages: boolean; workspaceBaseDir?: string; sandboxMode: boolean }
+export const defaultConfig: TrimConfig = { enabled: true, display: "summary", measureRequestBytes: false, ...defaultCachePolicy, compactionGuard: false, artifactPaths: true, trimTextResults: false, trimPreviewImages: true, sandboxMode: false, maxRequestImages: 0, maxRequestImageBytes: 0, imageOffloadCountQuantum: 5, imageOffloadByteQuantum: 2_621_440 };
 
 export function readTrimConfig(path: string): TrimConfig {
   let data: unknown;
@@ -22,7 +22,7 @@ export function readTrimConfig(path: string): TrimConfig {
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("Expected a configuration object.");
   if ("workspacePerSession" in data) throw new Error("workspacePerSession is no longer supported; use sandboxMode.");
-  const { enabled, display, measureRequestBytes, artifactPaths, trimTextResults, workspaceBaseDir, sandboxMode, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
+  const { enabled, display, measureRequestBytes, artifactPaths, trimTextResults, trimPreviewImages, workspaceBaseDir, sandboxMode, cacheAware, cacheHorizonRequests, maxDeferredBase64Bytes, maxCumulativeDeferredBase64Bytes, compactionGuard, maxRequestImages, maxRequestImageBytes, imageOffloadCountQuantum, imageOffloadByteQuantum } = data as Partial<TrimConfig>;
   if (workspaceBaseDir !== undefined && (typeof workspaceBaseDir !== "string" || !isAbsolute(workspaceBaseDir) || workspaceBaseDir.includes("\0"))) {
     throw new Error("workspaceBaseDir must be an absolute directory path.");
   }
@@ -30,6 +30,7 @@ export function readTrimConfig(path: string): TrimConfig {
   if (sandboxMode === true && workspaceBaseDir === undefined) throw new Error("sandboxMode: true requires workspaceBaseDir.");
   if (artifactPaths !== undefined && typeof artifactPaths !== "boolean") throw new Error("artifactPaths must be a boolean.");
   if (trimTextResults !== undefined && typeof trimTextResults !== "boolean") throw new Error("trimTextResults must be a boolean.");
+  if (trimPreviewImages !== undefined && typeof trimPreviewImages !== "boolean") throw new Error("trimPreviewImages must be a boolean.");
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("enabled must be a boolean.");
   if (display !== undefined && display !== "summary" && display !== "off") throw new Error("display must be summary or off.");
   if (measureRequestBytes !== undefined && typeof measureRequestBytes !== "boolean") throw new Error("measureRequestBytes must be a boolean.");
@@ -43,7 +44,7 @@ export function readTrimConfig(path: string): TrimConfig {
   if (maxDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxDeferredBase64Bytes) || maxDeferredBase64Bytes < 0)) throw new Error("maxDeferredBase64Bytes must be a non-negative integer.");
   if (maxCumulativeDeferredBase64Bytes !== undefined && (!Number.isSafeInteger(maxCumulativeDeferredBase64Bytes) || maxCumulativeDeferredBase64Bytes < 0)) throw new Error("maxCumulativeDeferredBase64Bytes must be a non-negative integer.");
   const artifactManifest = parseArtifactConfig((data as Record<string, unknown>).artifactManifest);
-  return { ...(artifactManifest ? { artifactManifest } : {}), ...(workspaceBaseDir !== undefined ? { workspaceBaseDir } : {}), enabled: enabled ?? defaultConfig.enabled, display: display ?? defaultConfig.display, measureRequestBytes: measureRequestBytes ?? defaultConfig.measureRequestBytes, artifactPaths: artifactPaths ?? defaultConfig.artifactPaths, trimTextResults: trimTextResults ?? defaultConfig.trimTextResults, sandboxMode: sandboxMode ?? defaultConfig.sandboxMode,
+  return { ...(artifactManifest ? { artifactManifest } : {}), ...(workspaceBaseDir !== undefined ? { workspaceBaseDir } : {}), enabled: enabled ?? defaultConfig.enabled, display: display ?? defaultConfig.display, measureRequestBytes: measureRequestBytes ?? defaultConfig.measureRequestBytes, artifactPaths: artifactPaths ?? defaultConfig.artifactPaths, trimTextResults: trimTextResults ?? defaultConfig.trimTextResults, trimPreviewImages: trimPreviewImages ?? defaultConfig.trimPreviewImages, sandboxMode: sandboxMode ?? defaultConfig.sandboxMode,
     cacheAware: cacheAware ?? defaultConfig.cacheAware, cacheHorizonRequests: cacheHorizonRequests ?? defaultConfig.cacheHorizonRequests,
     maxDeferredBase64Bytes: maxDeferredBase64Bytes ?? defaultConfig.maxDeferredBase64Bytes,
     maxCumulativeDeferredBase64Bytes: maxCumulativeDeferredBase64Bytes ?? defaultConfig.maxCumulativeDeferredBase64Bytes,

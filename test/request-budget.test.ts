@@ -87,6 +87,18 @@ test("budget trimming runs on the projected request and stacks with actual previ
   assert.deepEqual(visible(result.messages), [image(3).data, image(5).data, image(6).data]);
 });
 
+test("with preview rotation off the budget can still reclaim the older previews it keeps visible", () => {
+  const root = "/workspace/previews", view = `${root}/dashboard`;
+  const preview = (n: number) => ({ ...toolResult(n), toolName: "preview", details: { [PREVIEW_GROUP_DETAIL]: view } }) as AgentMessage;
+  const messages = [user([text("do it")]), ...[1, 2, 3, 4, 5].flatMap(n => [assistant(n * 2), preview(n)])];
+  const projected = projectImages(messages, () => true, imageId, undefined, root, false);
+  assert.equal(projected.omittedImages, 0, "rotation is off: every preview stays visible");
+  assert.equal(visible(projected.messages).length, 5);
+  const result = applyImageBudget(projected.messages, () => true, imageId, { maxImages: 2, countQuantum: 1 }, { raw: messages, readPreviewRoot: root });
+  assert.equal(result.budgetImages, 3, "the budget, not rotation, removes the older previews");
+  assert.deepEqual(visible(result.messages), [image(4).data, image(5).data]);
+});
+
 test("active user attachments, recalls, and the complete pending batch take priority over the target", () => {
   const recalled = { ...toolResult(3), toolName: RECALL_TOOL } as AgentMessage;
   const raw = [user([image(1), image(2)]), assistant(2), toolResult(3), assistant(4), recalled, assistant(6), toolResult(4), assistant(8), toolResult(5), toolResult(6)];

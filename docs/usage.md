@@ -34,6 +34,7 @@ Defaults in `~/.pi/agent/session-trimmer.json` (or the configured Pi agent direc
   "artifactPaths": true,
   "sandboxMode": false,
   "trimTextResults": false,
+  "trimPreviewImages": true,
   "maxRequestImages": 0,
   "maxRequestImageBytes": 0,
   "imageOffloadCountQuantum": 5,
@@ -118,6 +119,12 @@ Remove `replaceableReadPaths`, `replaceableReadDirs`, and `replaceableImageTools
 `maxRequestImages` and `maxRequestImageBytes` are optional per-request **targets** (`0` disables each). After ordinary lifecycle and cache decisions, the oldest eligible retained images are replaced with recallable references when the request exceeds a target. This can offload older processed tool images even outside declared preview groups, so comparisons may require explicit recall. Current-task user attachments, explicit recalls, failed or pending tool results, the latest batch in each recognized group, and the newest retained image take priority. Unidentifiable or unrecoverable images are never replaced. If protected evidence prevents meeting a target, the request can exceed it and the statistics card reports that outcome.
 
 `imageOffloadCountQuantum` and `imageOffloadByteQuantum` batch additional replacements to reduce frequent prompt-prefix changes. Issued references remain stable across successful requests in the same loaded context unless an image becomes protected; branch, model or session changes reset the policy. For example, set `maxRequestImages` to `20` and `maxRequestImageBytes` to `10485760` (10 MiB of Base64 content). The budget can override cache deferral, so smaller requests do not necessarily cost less. Both targets are off by default.
+
+## Preview rotation
+
+Preview rotation is on by default. When a group produces a new revision, earlier revisions become eligible for replacement under the usual cache policy. Set `trimPreviewImages: false` to retain superseded previews from the current task until an enabled request image target replaces them. Grouping statistics still count these previews, and ordinary deduplication and completed-task trimming still apply.
+
+Use `/trimmer rotation on` or `/trimmer rotation off` to override the setting for the current session. Starting, resuming, forking, or reloading a session reads the configuration again. Set `trimPreviewImages` in the config file to make the preference persistent.
 
 ## Artifact paths
 
