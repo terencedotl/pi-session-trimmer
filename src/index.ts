@@ -265,6 +265,8 @@ export default function sessionTrimmer(pi: ExtensionAPI, options: { codexTranspo
 
   pi.registerTool({
     name: RECALL_TOOL,
+    // Codemode scripts receive only the text of unstructured tool results.
+    exposure: "model-only",
     label: "Recall context image",
     description: "Read an original image from the current conversation by its image-reference ID. Completed-task images, explicitly replaceable previews, and older processed tool images under an enabled request budget may become references. Use this tool only when exact visual details are needed and not already visible. Recalled images stay available throughout the current task.",
     parameters: Type.Object({ id: Type.String({ description: "The exact 64-character image reference ID.", pattern: "^[a-f0-9]{64}$" }) }),

@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { imageId, PREVIEW_GROUP_DETAIL } from "../src/image-context.ts";
+import { imageId, PREVIEW_GROUP_DETAIL, RECALL_TOOL } from "../src/image-context.ts";
 import imageContext, { resolveTrimmerPaths } from "../src/index.ts";
 import { PATH_TOOL, createWorkspace, inspectPath, trackWorkspace, type PathManifest } from "../src/session-workspace.ts";
 import { RECALL_TEXT_TOOL, READ_TEXT_GROUP_DETAIL, TEXT_GROUP_DETAIL, projectTextResults } from "../src/text-context.ts";
@@ -78,6 +78,22 @@ async function fixture(t: TestContext, config: object = {}, before?: (pi: Extens
 }
 
 const paths = (args: object) => ({ name: PATH_TOOL, args });
+
+test("image recall stays directly available when codemode hides script-callable tools", async t => {
+  const f = await fixture(t, {}, createCodemodeExtension({mode: "only"}), undefined, undefined, true);
+  f.session.setActiveToolsByName([...f.session.getActiveToolNames(), "codemode"]);
+  const [image] = await previewFixtures();
+  const id = imageId(image);
+  await f.session.prompt("Inspect the image.", {images: [image]});
+  await f.run({name: RECALL_TOOL, args: {id}});
+  const request = f.bodies[1];
+  const names = JSON.parse(request).tools.map((tool: {function: {name: string}}) => tool.function.name);
+  assert(names.includes("codemode") && !names.includes("read"));
+  assert(names.includes(RECALL_TOOL));
+  assert(!f.session.getCallableToolNames().includes(RECALL_TOOL));
+  assert(request.includes(`[Image reference ${id}.`));
+  assert.deepEqual(f.bodies.map(body => body.split(image.data).length - 1), [1, 0, 1]);
+});
 
 test("rotation commands preserve issued image-budget references and reset on reload", async t => {
   const captures = (await previewFixtures()).slice(0, 4);

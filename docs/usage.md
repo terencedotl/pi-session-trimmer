@@ -4,13 +4,13 @@
 
 ## Compatibility
 
-Requires Pi with `context_with_system` (tested with 1.6.0). Image trimming supports vision-capable stateless `openai-completions`, `openai-responses`, and `anthropic-messages` APIs. SDK hosts explicitly using `openai-codex-responses` over SSE can load `pi => imageContext(pi, { codexTransport: "sse" })` through `extensionFactories`. Native incremental/WebSocket transports and sessions without the recall tool are bypassed. Core-only hosts must integrate the context transformation and image lookup from `src/image-context.ts` themselves.
+Requires Pi with `context_with_system` (tested with 1.6.0, 1.6.1, 1.9.1, and 1.10.0). Image trimming supports vision-capable stateless `openai-completions`, `openai-responses`, and `anthropic-messages` APIs. SDK hosts explicitly using `openai-codex-responses` over SSE can load `pi => imageContext(pi, { codexTransport: "sse" })` through `extensionFactories`. Native incremental/WebSocket transports and sessions without the recall tool are bypassed. Core-only hosts must integrate the context transformation and image lookup from `src/image-context.ts` themselves.
 
 Node.js 22.19.0 or later is required. For a local source checkout, see [Contributing](../CONTRIBUTING.md).
 
 ## Image handling
 
-- Exact image duplicates and eligible completed-task images become recoverable SHA-256 references. `recall_context_image` restores the original from the current session branch.
+- Exact image duplicates and eligible completed-task images become recoverable SHA-256 references. `recall_context_image` restores the original from the current session branch. The model calls this tool directly even when `codemode.mode` is `"only"`. Scripts and other tools cannot invoke it.
 - Cache-aware trimming compares ordered content-block prefixes, estimated cache-rebuild costs, and future read savings, including projected pricing tiers. Inspired by [SoL-Pi](https://github.com/NVlabs/SoL-Pi/blob/097fad0105181dd93003eb4948a0d649a550bfe2/src/sol-pi/extensions/online-context-compact/economics.ts).
 - Per-request and cumulative deferred-Base64 budgets constrain cache deferral; context-window pressure can override deferral.
 - When `compactionGuard: true`, automatic threshold compaction may be deferred when the trimmed context safely fits. Manual compaction and overflow recovery are unchanged.
