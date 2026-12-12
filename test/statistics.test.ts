@@ -37,6 +37,7 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
   warm?: boolean; tailImage?: boolean; warmAgainAt?: number; seed?: Parameters<SessionManager["appendMessage"]>[0][]; seedEdit?: { index: number; replacement: Parameters<SessionManager["appendContextEdit"]>[1] }; contextWindow?: number; reserveTokens?: number; previews?: ImageContent[]; declaredPreviews?: boolean; httpFailureAt?: number;
 } = {}) {
   const bodies: string[] = [];
+  const responseStatuses: number[] = [];
   let previousPrefix: { key: string; tokens: number }[] = [];
   const simulatedUsage: { input: number; cached: number }[] = [];
   const simulateCache = (body: string) => {
@@ -91,6 +92,7 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
   const settings = SettingsManager.inMemory({ compaction: options.reserveTokens === undefined ? { enabled: false } : { enabled: true, reserveTokens: options.reserveTokens, keepRecentTokens: 100 }, retry: { enabled: false }, cacheWarming: "off" });
   const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
     extensionFactories: [pi => pi.registerProvider(model.provider, { baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture", models: [model] }),
+      pi => pi.on("after_provider_response", event => { responseStatuses.push(event.status); }),
       ...(options.previews ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => {
         let next = 0;
         pi.registerTool({ name: "preview", label: "Preview", description: "Return the next preview image.", parameters: Type.Object({}), async execute() { const preview = options.previews?.[next++]; assert(preview); return { content: [preview], details: options.declaredPreviews ? { [PREVIEW_GROUP_DETAIL]: "view" } : {} }; } });
@@ -116,7 +118,7 @@ async function setup(t: TestContext, config?: Partial<TrimConfig>, recall = fals
   await session.bindExtensions({ onError: error => errors.push(error.error) });
   t.after(() => assert.deepEqual(errors, []));
   const entries = () => session.sessionManager.getBranch().flatMap(entry => entry.type === "custom" && entry.customType === STATS_ENTRY ? [{ ...entry, data: entry.data as StatsEntryData }] : []);
-  return { session, bodies, entries, configPath, simulatedUsage };
+  return { session, bodies, entries, configPath, simulatedUsage, responseStatuses };
 }
 
 test("settled tasks render durable cards, report recalls and token usage without entering model context", async t => {
@@ -225,7 +227,7 @@ test("opt-in payload measurements match actual HTTP JSON bytes and exclude unsen
 });
 
 test("payload diagnostics handle text-only tasks and unsuccessful requests", async t => {
-  const { session, bodies, entries } = await setup(t, { measureRequestBytes: true }, false, { httpFailureAt: 2 });
+  const { session, bodies, entries, responseStatuses } = await setup(t, { measureRequestBytes: true }, false, { httpFailureAt: 2 });
   await session.prompt("A text-only task.");
   assert.equal(entries().at(-1)!.data.stats.runtime.providerRequests, 1);
   assert.equal(entries().at(-1)!.data.stats.runtime.payloadBytes, Buffer.byteLength(bodies[0]));
@@ -234,11 +236,13 @@ test("payload diagnostics handle text-only tasks and unsuccessful requests", asy
   const runtime = entries().at(-1)!.data.stats.runtime;
   assert.equal(runtime.providerRequests, 2);
   assert.equal(runtime.measuredPayloads, 2);
-  // Pi 1.6's OpenAI adapter throws on HTTP 400 before invoking onResponse.
   assert.equal(bodies.length, 2);
-  assert.equal(runtime.providerResponses, 1);
-  assert.equal(runtime.nonSuccessResponses, 0);
-  assert.equal(runtime.lastHttpStatus, 200);
+  // Pi 1.6.1 added HTTP error responses to the OpenAI adapter's response hook.
+  const reportedFailure = responseStatuses.includes(400);
+  assert.deepEqual(responseStatuses, reportedFailure ? [200, 400] : [200]);
+  assert.equal(runtime.providerResponses, responseStatuses.length);
+  assert.equal(runtime.nonSuccessResponses, reportedFailure ? 1 : 0);
+  assert.equal(runtime.lastHttpStatus, responseStatuses.at(-1));
   assert.equal(runtime.assistantErrors, 1);
 });
 
