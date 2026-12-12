@@ -10,11 +10,11 @@ Trim redundant Pi context while preserving evidence and session artifact retenti
 pi install npm:pi-session-trimmer
 ```
 
-Version `1.2.0` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
+Version `1.2.1` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
 
 ## Features
 
-- Remove redundant image context and recall originals on demand.
+- Trim redundant images and let the model recall originals directly, even when Codemode uses `only` mode.
 - Group temporary previews and intermediate files without redirecting final outputs.
 - Control preview rotation and image budgets while keeping cache-aware trimming and optional text trimming.
 - Inspect request and runtime diagnostics with optional JSON payload measurement.
@@ -28,9 +28,9 @@ Works without configuration. Final files follow the user or project location. Se
 
 ## Benchmark
 
-![1.2.0 benchmark comparing no extension, 1.1.0 and 1.2.0](assets/benchmark-comparison.svg)
+![1.2.1 benchmark comparing no extension, 1.2.0 and 1.2.1](assets/benchmark-comparison.svg)
 
-Local Pi 1.6.0 mock workflows on 2026-12-08 matched 1.1.0. Against no extension, cold image Base64 was **16.51% lower** and opt-in text JSON was **20.97% lower**. All required evidence checks passed. [Benchmark details](docs/benchmarks.md).
+In local Pi 1.10.0 mock workflows on 2026-12-12, request sizes matched 1.2.0. Compared with no extension, cold-cache image Base64 fell **16.51%** and opt-in text JSON fell **20.92%**. All required images and text remained available. [Benchmark details](docs/benchmarks.md).
 
 ## Contributing
 

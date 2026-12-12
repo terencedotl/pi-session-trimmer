@@ -2,43 +2,54 @@
 
 [Back to README](../README.md)
 
-The 1.2.0 release passed TypeScript checking and 117 tests on macOS arm64. The tests include Pi SDK request payloads, image recall, preview rotation, request budgets, diagnostics, text trimming, and sandbox path management.
+Version 1.2.1 passed TypeScript checking and all 118 tests on Pi 1.6.0 and 1.10.0. The suite covers image recall, preview rotation, request budgets, HTTP diagnostics, text trimming, and sandbox path management.
+
+## Image recall in Codemode
+
+The Pi SDK regression test enables Codemode with `mode: "only"` and uses a local OpenAI-compatible HTTP/SSE mock. An initial task supplies a PNG. A second task requests the original by its image reference. The test checks the actual request body for the direct `recall_context_image` declaration while Codemode hides the native `read` declaration. The image appears once in the initial request, zero times in the follow-up before recall, and once in the request after recall. The mock selects the tool. The test verifies image delivery through Pi.
 
 ## Default image preview workflow
 
-On 2026-12-08, each arm ran the same 15 requests through Pi 1.6.0 on Node.js 24.23.0 with a deterministic local OpenAI-compatible HTTP/SSE mock. The workflow used native Bash and read tools, a custom tool that declares preview groups, and the 11 PNGs in `test/fixtures/preview-images/`. The previous release was loaded from the `v1.1.0` tag (`00d7c7b`). Both extension versions used ordinary mode and default settings with summary cards enabled. All six trials retained all 11 originals in session history and passed **71/71 required-image presence checks** in serialized requests.
+On 2026-12-12, each configuration ran 15 requests on macOS arm64 with Pi 1.10.0, Node.js 24.23.0, and a deterministic local OpenAI-compatible HTTP/SSE mock. The workflow used native Bash and read tools, a custom tool that declares preview groups, and the 11 PNGs in `test/fixtures/preview-images/`. The previous release came from `v1.2.0` (`ebadb0e`). Both extension versions used ordinary mode and default settings with summary cards enabled. Each of the six trials retained all 11 originals in session history and passed **71/71 required-image checks** in serialized requests.
 
-![1.2.0 benchmark comparing no extension, 1.1.0 and 1.2.0](../assets/benchmark-comparison.svg)
+![1.2.1 benchmark comparing no extension, 1.2.0 and 1.2.1](../assets/benchmark-comparison.svg)
 
-| Cache condition | Metric | No extension | 1.1.0 | 1.2.0 |
+| Cache condition | Metric | No extension | 1.2.0 | 1.2.1 |
 |---|---|---:|---:|---:|
 | Cold | Cumulative Base64 bytes | 306,544 | 255,944 | 255,944 |
-| Cold | Serialized request JSON bytes | 446,910 | 425,227 | 425,227 |
+| Cold | Serialized request JSON bytes | 448,260 | 426,577 | 426,577 |
 | Cold | Image blocks | 85 | 71 | 71 |
 | Simulated warm | Cumulative Base64 bytes | 306,544 | 306,544 | 306,544 |
-| Simulated warm | Serialized request JSON bytes | 446,910 | 476,295 | 476,295 |
+| Simulated warm | Serialized request JSON bytes | 448,260 | 477,645 | 477,645 |
 | Simulated warm | Image blocks | 85 | 85 | 85 |
 
-Both release versions matched in each cache condition. Cold-cache image Base64 was **16.51% lower** than with no extension. In the simulated warm condition the cache policy retained more images, and the extension added 29,385 serialized JSON bytes relative to no extension.
+The two versions produced identical totals. Cold-cache image Base64 was **16.51% lower** than with no extension. With a simulated warm cache, the policy kept all 85 image blocks and the extension added 29,385 serialized JSON bytes relative to no extension.
 
-A separate 1.2.0 cold run with `measureRequestBytes: true` measured all 15 payloads and matched the mock server's 425,227 cumulative JSON bytes. In the same workflow with `trimPreviewImages: false` and `cacheAware: false`, the final request carried 11 images with no image target and 10 with `maxRequestImages: 10` and `imageOffloadCountQuantum: 1`. Each run passed all required-image checks.
+In a separate cold run with `measureRequestBytes: true`, 1.2.1 measured all 15 payloads and matched the server's 426,577 cumulative JSON bytes. With `trimPreviewImages: false` and `cacheAware: false`, the final request contained 11 images without a target and 10 with `maxRequestImages: 10` and `imageOffloadCountQuantum: 1`. Each run passed all required-image checks.
 
 ## Opt-in text-result trimming
 
-The same environment ran five requests per arm with a text-only model. The native read tool returned three successive full-text versions in one replaceable group and an independent reference. Both extension versions used `trimTextResults: true` and `cacheAware: false`. All arms retained all four originals in session history and passed the required text checks. Both extension versions replaced superseded versions with exact recall references.
+The same environment ran five requests per configuration with a text-only model. The native read tool returned three successive full-text versions in one replaceable group and an independent reference. Both extension versions used `trimTextResults: true` and `cacheAware: false`. Each trial retained all four originals in session history and passed the required text checks. Both versions replaced superseded text with recall references.
 
-| Metric | No extension | 1.1.0 | 1.2.0 |
+| Metric | No extension | 1.2.0 | 1.2.1 |
 |---|---:|---:|---:|
-| Cumulative serialized JSON bytes | 177,651 | 140,392 | 140,392 |
-| Final request JSON bytes | 66,177 | 37,112 | 37,112 |
+| Cumulative serialized JSON bytes | 178,106 | 140,847 | 140,847 |
+| Final request JSON bytes | 66,268 | 37,203 | 37,203 |
 
-Cumulative JSON was **20.97% lower** than with no extension and matched 1.1.0. Text trimming defaults to off.
+Cumulative JSON was **20.92% lower** than with no extension and matched 1.2.0. Text trimming defaults to off.
 
 ## Reproduction and scope
 
-Run `npm ci --ignore-scripts` from the source checkout and extract the preceding release's `src/` and `package.json` into a temporary directory. Give that directory access to the same `node_modules` for a matched SDK version.
+Use a disposable checkout of `v1.2.1` and run `npm ci --ignore-scripts` for the minimum supported Pi version. To reproduce the chart, install the measured Pi versions in that checkout before running the tests.
 
-- In `test/fixtures/preview-workflow.ts`, use `previewFixtures()` and run `runPreviewWorkflow(extension, { display: "summary" }, images, cache, false, false, Boolean(extension))` for each extension entry and with `undefined` for the no-extension arm. Run both `"cold"` and `"warm"` cache modes.
-- Set `TRIMMER_TEXT_BENCHMARK_PREVIOUS` to the extracted release's `src/index.ts` and run `node --test --test-name-pattern='release text benchmark' test/session-lifecycle.test.ts`. Set `TRIMMER_TEXT_BENCHMARK_OUTPUT` to write the text results to JSON.
+```sh
+npm install --no-save --ignore-scripts @earendil-works/pi-coding-agent@1.10.0 @earendil-works/pi-agent-core@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/pi-tui@1.10.0
+node --test --test-name-pattern='image recall stays directly' test/session-lifecycle.test.ts
+```
 
-Serialized JSON sizes include environment-dependent paths. The mock measures request payload content and required evidence retention. Provider caching, network transfer, billing, and real-model task performance are outside its scope. The earlier file-placement and larger-image experiments are available in the [1.1.0 benchmark record](https://github.com/terencedotl/pi-session-trimmer/blob/v1.1.0/docs/benchmarks.md).
+Extract `src/` and `package.json` from `v1.2.0` into a temporary directory with access to the same `node_modules`.
+
+- Import `previewFixtures` and `runPreviewWorkflow` from `test/fixtures/preview-workflow.ts`. For each of the two releases, use the default export of `src/index.ts` as `extension`. Use `undefined` for the no-extension baseline. Run `runPreviewWorkflow(extension, { display: "summary" }, await previewFixtures(), cache, false, false, Boolean(extension))` with `cache` set to `"cold"` and `"warm"`.
+- Set `TRIMMER_TEXT_BENCHMARK_PREVIOUS` to the extracted release's `src/index.ts` and run `node --test --test-name-pattern='release text benchmark' test/session-lifecycle.test.ts`. Set `TRIMMER_TEXT_BENCHMARK_OUTPUT` to write results to JSON.
+
+Serialized JSON sizes include environment-dependent paths. These measurements cover request content and evidence retention. Provider caching, network traffic, billing, and live model performance are outside the scope of this mock. See the [1.2.0 benchmark record](https://github.com/terencedotl/pi-session-trimmer/blob/v1.2.0/docs/benchmarks.md) for the preceding release and the [1.1.0 benchmark record](https://github.com/terencedotl/pi-session-trimmer/blob/v1.1.0/docs/benchmarks.md) for the earlier file-placement and larger-image experiments.

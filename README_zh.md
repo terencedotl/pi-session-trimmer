@@ -10,11 +10,11 @@
 pi install npm:pi-session-trimmer
 ```
 
-版本 `1.2.0` · Pi 1.6.0+ · Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
+版本 `1.2.1` · Pi 1.6.0+ · Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
 
 ## 核心功能
 
-- 裁剪冗余图片上下文，并按需召回原图。
+- 裁剪冗余图片，即使在 Codemode 的 `only` 模式下，模型也能直接召回原图。
 - 组织中间产物和可替换预览，不改变最终交付物的位置。
 - 控制预览轮换和图片预算，支持基于缓存的裁剪及可选文本裁剪。
 - 查看请求与运行诊断，可选测量 JSON 请求体积。
@@ -28,9 +28,9 @@ pi install npm:pi-session-trimmer
 
 ## 基准测试
 
-![1.2.0 对照基准：无插件、1.1.0 和 1.2.0](assets/benchmark-comparison.svg)
+![1.2.1 基准测试对比无插件、1.2.0 和 1.2.1](assets/benchmark-comparison.svg)
 
-2026-12-08 的 Pi 1.6.0 本机模拟工作流与 1.1.0 结果一致。相比无插件，冷缓存图片 Base64 减少 **16.51%**，启用文本裁剪时累计 JSON 减少 **20.97%**。全部必要证据检查通过。[详细测试结果（英文）](docs/benchmarks.md)。
+2026-12-12 的 Pi 1.10.0 本机模拟测试中，请求体积与 1.2.0 一致。相比无插件，冷缓存图片 Base64 减少 **16.51%**，启用文本裁剪时累计 JSON 减少 **20.92%**。所需图片和文本均可用。[详细测试结果（英文）](docs/benchmarks.md)。
 
 ## 参与贡献
 
