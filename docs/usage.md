@@ -4,7 +4,7 @@
 
 ## Compatibility
 
-This checkout requires Pi 1.5.2 or later with `context_with_system`. On Pi 1.5.2, run `pi install .` from the checkout and reload Pi. The npm package `pi-session-trimmer@1.2.1` declares a minimum of Pi 1.6.0. Local SDK tests cover Pi 1.5.2, 1.6.0, 1.6.1, 1.7.0, 1.8.0, 1.9.1, 1.10.0, 1.11.0, and 1.12.0.
+Requires Pi 1.5.2 or later with `context_with_system`. Local SDK tests cover Pi 1.5.2, 1.6.0, 1.6.1, 1.7.0, 1.8.0, 1.9.1, 1.10.0, 1.11.0, and 1.12.0.
 
 Image trimming supports vision-capable stateless `openai-completions`, `openai-responses`, and `anthropic-messages` APIs. SDK hosts explicitly using `openai-codex-responses` over SSE can load `pi => imageContext(pi, { codexTransport: "sse" })` through `extensionFactories`. Native incremental/WebSocket transports and sessions without the recall tool are bypassed. For Anthropic on Pi 1.5.2, use the `anthropic` provider with the native endpoint to enable incremental message threads. Core-only hosts must integrate the context transformation and image lookup from `src/image-context.ts` themselves.
 
