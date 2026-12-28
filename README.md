@@ -10,7 +10,7 @@ Trim redundant Pi context while preserving evidence and session artifact retenti
 pi install npm:pi-session-trimmer
 ```
 
-Version `1.2.1` · Pi 1.6.0+ · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
+Pi 1.5.2+ for this checkout · Pi 1.6.0+ for `pi-session-trimmer@1.2.1` · Node.js 22.19.0+. [Compatibility](docs/usage.md#compatibility).
 
 ## Features
 

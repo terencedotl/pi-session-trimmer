@@ -10,7 +10,7 @@
 pi install npm:pi-session-trimmer
 ```
 
-版本 `1.2.1` · Pi 1.6.0+ · Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
+源码要求 Pi 1.5.2+，`pi-session-trimmer@1.2.1` 要求 Pi 1.6.0+。两者均要求 Node.js 22.19.0+。[兼容性（英文）](docs/usage.md#compatibility)。
 
 ## 核心功能
 

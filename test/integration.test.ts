@@ -157,7 +157,7 @@ test("Anthropic Messages preserves tool-result images in the active turn and ser
 
 test("native Messages threads keep incremental continuation instead of replaying historical images", async () => {
   const api = "anthropic-messages" as const;
-  const native = { ...model, api, baseUrl: "https://api.anthropic.com", compat: undefined };
+  const native = { ...model, api, provider: "anthropic", baseUrl: "https://api.anthropic.com", compat: undefined };
   const bodies: string[] = [];
   const options = { apiKey: "local-fixture", maxRetries: 0, sessionId: "native-thread-fixture", cacheRetention: "short" as const,
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
